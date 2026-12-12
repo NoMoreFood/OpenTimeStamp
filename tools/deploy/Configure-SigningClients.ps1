@@ -135,6 +135,17 @@ $configure = {
         $applications = @($executables.Keys | Where-Object {
             Get-ClientApplicationPath -ExecutableNames $executables[$_] -UserContext $user
         })
+        # Revu registers its launcher folder separately from Windows App Paths.
+        if ($applications -notcontains 'Bluebeam') {
+            $folders = Get-ItemPropertyValue -Path 'HKLM:\SOFTWARE\Bluebeam Software\*\Revu' `
+                -Name RevuLauncherFolder -ErrorAction SilentlyContinue
+            foreach ($folder in $folders) {
+                if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'Revu.exe') -PathType Leaf)) {
+                    $applications += 'Bluebeam'
+                    break
+                }
+            }
+        }
         foreach ($application in @('VisualStudio', 'VisualStudioCode')) {
             if (Get-ClientDeveloperApplicationPath -Application $application -UserContext $user) {
                 $applications += $application
@@ -227,6 +238,11 @@ $configure = {
             Foxit {
                 $detail = 'Preferences > Time Stamp Servers > New: add the RFC 3161 URL, then Set Default. ' +
                     'Allow the timestamp connection when prompted and validate the TSA certificate chain.'
+                $url = [uri]$endpoints.Rfc3161Url
+                if ($url.Scheme -eq 'https' -and -not $url.IsDefaultPort) {
+                    $detail += " Foxit Reader may save a signed PDF without a timestamp on port $($url.Port). " +
+                        'Use an HTTPS endpoint on port 443 if available and verify the timestamp in the saved PDF.'
+                }
             }
             Nitro {
                 $detail = 'Preferences > Digital Signature > Time Stamp Servers: add the RFC 3161 URL, ' +

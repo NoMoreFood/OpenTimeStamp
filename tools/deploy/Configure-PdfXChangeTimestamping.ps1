@@ -38,6 +38,11 @@ if (-not $PresetPath) {
         (Join-Path $appData 'PDF-XChange\PDF Editor'),
         (Join-Path $appData 'Tracker Software\PDFXEditor\3.0'))
     $existing = @($profiles | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+    # The current Editor registers PXCEditor.exe before it creates the user's roaming profile.
+    if ($existing.Count -eq 0 -and
+        (Get-ClientApplicationPath -ExecutableNames 'PXCEditor.exe' -UserContext $userContext)) {
+        $existing = @($profiles[0])
+    }
     if ($existing.Count -ne 1) {
         throw 'Supply PresetPath: the PDF-XChange user profile is missing or more than one profile exists.'
     }

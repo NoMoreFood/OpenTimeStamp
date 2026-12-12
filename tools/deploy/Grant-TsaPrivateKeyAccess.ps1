@@ -252,12 +252,18 @@ function Get-MachineKeyPath {
                     throw 'The RSA CNG private key is not a machine key.'
                 }
                 $providerName = $privateKey.Key.Provider.Provider
-                if ($script:SupportedRsaCngProviders -notcontains $providerName) {
+                # Windows can expose a legacy CSP key through RSACng. The provider determines its key directory.
+                if ($script:SupportedRsaCngProviders -contains $providerName) {
+                    return Resolve-OpenTimeStampPersistedMachineKeyPath `
+                        -KeyDirectory (Join-Path $env:ProgramData 'Microsoft\Crypto\Keys') `
+                        -UniqueName $privateKey.Key.UniqueName -KeyDescription 'The RSA CNG private key'
+                }
+                if ($script:SupportedRsaCspProviders -notcontains $providerName) {
                     throw "The RSA CNG provider '$providerName' is not a supported persisted software provider."
                 }
                 return Resolve-OpenTimeStampPersistedMachineKeyPath `
-                    -KeyDirectory (Join-Path $env:ProgramData 'Microsoft\Crypto\Keys') `
-                    -UniqueName $privateKey.Key.UniqueName -KeyDescription 'The RSA CNG private key'
+                    -KeyDirectory (Join-Path $env:ProgramData 'Microsoft\Crypto\RSA\MachineKeys') `
+                    -UniqueName $privateKey.Key.UniqueName -KeyDescription 'The RSA CSP private key'
             }
 
             if ($privateKey -is [System.Security.Cryptography.RSACryptoServiceProvider]) {

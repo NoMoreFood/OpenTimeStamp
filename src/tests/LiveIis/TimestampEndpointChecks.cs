@@ -238,12 +238,27 @@ internal static class TimestampEndpointChecks
         info.ThrowIfNotEmpty();
         imprint.ThrowIfNotEmpty();
 
-        // OpenSSL checks the signature, ESS binding, TSA purpose, chain, and every field represented by the query.
+        // Independently verify the signature, ESS binding, TSA purpose, and chain with OpenSSL.
         var prefix = Path.Combine(outputDirectory, Guid.NewGuid().ToString("N"));
         File.WriteAllBytes(prefix + ".tsq", request);
         File.WriteAllBytes(prefix + ".tsr", response.Body);
-        RunProcess(manifest.OpenSslPath, "ts", "-verify", "-queryfile", prefix + ".tsq", "-in", prefix + ".tsr",
-            "-CAfile", profile.CertificatePemFile, "-untrusted", profile.CertificatePemFile);
+        if (certificate.PublicKey.Oid.Value is "2.16.840.1.101.3.4.3.17" or "2.16.840.1.101.3.4.3.18" or
+            "2.16.840.1.101.3.4.3.19")
+        {
+            // OpenSSL's PKCS#7 timestamp verifier cannot verify pure ML-DSA. Verify the signed TSTInfo with CMS.
+            File.WriteAllBytes(prefix + ".p7s", token);
+            RunProcess(manifest.OpenSslPath, "cms", "-verify", "-binary", "-cades", "-purpose", "timestampsign",
+                "-inform", "DER", "-in", prefix + ".p7s", "-nointern", "-certfile", profile.CertificatePemFile,
+                "-CAfile", profile.CertificatePemFile, "-out", prefix + ".tst");
+            Require(File.ReadAllBytes(prefix + ".tst").SequenceEqual(cms.ContentInfo.Content),
+                "OpenSSL verified different timestamp content.");
+        }
+        else
+        {
+            RunProcess(manifest.OpenSslPath, "ts", "-verify", "-queryfile", prefix + ".tsq", "-in", prefix + ".tsr",
+                "-CAfile", profile.CertificatePemFile, "-untrusted", profile.CertificatePemFile);
+        }
+
         Require(!string.IsNullOrWhiteSpace(response.CorrelationId), "The response has no diagnostic identity.");
     }
 

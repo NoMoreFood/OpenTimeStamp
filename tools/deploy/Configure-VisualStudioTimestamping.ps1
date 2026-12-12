@@ -78,10 +78,14 @@ if ($changed)
     }
     finally { $output.Dispose() }
 }
+$nextStep = 'Enable ClickOnce manifest signing, select a signing certificate, and verify a published timestamp.'
+if ($ServerUrl.Scheme -eq 'https') {
+    $nextStep += ' If SignTool rejects HTTPS, publish the project with Invoke-TimestampSigning.ps1 -MSBuildPath.'
+}
 [pscustomobject]@{
     Product = 'Visual Studio ClickOnce'
     ProjectPath = $ProjectPath
     TimestampUrl = $endpoints.Rfc3161Url
     BackupPath = $backup
-    NextStep = 'Enable ClickOnce manifest signing, select a signing certificate, and verify a published timestamp.'
+    NextStep = $nextStep
 }

@@ -21,15 +21,12 @@ if (Get-Process -Name 'EXCEL' -ErrorAction SilentlyContinue) {
     return New-ProductTestResult -Name $testName -Status Skipped `
         -Detail 'Excel is already running. Close it before testing temporary VBA security settings.'
 }
-$signToolPath = Get-SignToolPath -Architecture x86
+$signToolPath = Get-OfficeVbaSignToolPath
 if (-not $signToolPath) {
     return New-ProductTestResult -Name $testName -Status Skipped `
-        -Detail 'The x86 Windows SDK SignTool required by the Office VBA SIP is not installed.'
+        -Detail 'The Excel VBA test requires matching Windows SDK SignTool and Office VBA SIP architectures.'
 }
-if (-not (Test-OfficeVbaSipInstalled)) {
-    return New-ProductTestResult -Name $testName -Status Skipped `
-        -Detail 'The Microsoft Office Subject Interface Package for VBA projects is not registered.'
-}
+$architecture = Split-Path -Leaf (Split-Path -Parent $signToolPath)
 
 $probe = $null
 try {
@@ -140,7 +137,7 @@ End Function
     Assert-Condition ([bool]$verificationWorkbook.VBASigned) 'Excel did not recognize the VBA project signature.'
 
     $result = New-ProductTestResult -Name $testName -Status Passed -Artifact $artifactPath `
-        -Detail 'Excel recognized the signed VBA project, and x86 SignTool validated its RFC 3161 signature.'
+        -Detail "Excel recognized the signed VBA project, and $architecture SignTool validated its RFC 3161 signature."
 }
 catch { $testFailure = $_ }
 finally {

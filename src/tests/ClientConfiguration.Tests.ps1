@@ -58,8 +58,11 @@ try {
                 $node.Value.Contains('public sealed class TimestampTransport')
         }, $true).Value
         $checks = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SigningTransportChecks.cs'))
-        Add-Type -TypeDefinition ($source + "`r`n" + $checks) `
-            -ReferencedAssemblies System.dll,System.Core.dll,System.Net.Http.dll
+        $compilerParameters = @{}
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            $compilerParameters.ReferencedAssemblies = @('System.dll', 'System.Core.dll', 'System.Net.Http.dll')
+        }
+        Add-Type @compilerParameters -TypeDefinition ($source + "`r`n" + $checks)
         [OpenTimeStamp.Clients.SigningTransportChecks]::Run()
     }
 
@@ -404,6 +407,24 @@ try {
         Assert-True ([IO.File]::ReadAllText($path) -ceq '{"OtherSettings":true}') 'Setup replaced unrelated JSON.'
     }
 
+    Invoke-Test 'PDF-XChange setup before first launch respects profile ambiguity and preview' {
+        $roaming = Join-Path $testRoot 'fresh-editor'
+        function Get-ClientRoamingAppData { param($UserContext) $roaming }
+        function Get-ClientApplicationPath {
+            param($ExecutableNames, $UserContext)
+            if ($ExecutableNames -contains 'PXCEditor.exe') { return 'C:\Editor\PXCEditor.exe' }
+        }
+
+        & $pdfScript -TimestampUrl $rfcUrl -WhatIf 6>$null | Out-Null
+        Assert-True (-not (Test-Path $roaming)) 'Preview created a profile.'
+        $result = & $pdfScript -TimestampUrl $rfcUrl
+        $path = Join-Path $roaming 'PDF-XChange\PDF Editor\Presets\TimeStampServer.presets'
+        Assert-True ($result.PresetPath -eq $path -and [IO.File]::ReadAllText($path).Contains($rfcUrl)) `
+            'The current Editor did not receive its first timestamp preset.'
+        New-Item -Path (Join-Path $roaming 'Tracker Software\PDFXEditor\3.0') -ItemType Directory -Force | Out-Null
+        Assert-Throws { & $pdfScript -TimestampUrl $rfcUrl }
+    }
+
     Invoke-Test 'PDF-XChange preserves other presets and IDs through repeated setup' {
         $path = Join-Path $testRoot 'TimeStampServer.presets'
         $settings = @{
@@ -517,6 +538,8 @@ try {
         $manual = @(& (Join-Path $deployPath 'Configure-SigningClients.ps1') `
             -ServerUrl $server @paths -Applications Foxit)
         Assert-True ($manual[0].Rfc3161Url -ceq "$server/sign/rfc") 'Client orchestration lost the configured route.'
+        Assert-True ($manual[0].Detail -match '\b8443\b' -and $manual[0].Detail -match '\b443\b') `
+            'Foxit guidance omitted the HTTPS port and the fallback for a missing timestamp.'
         Assert-Throws { Get-ClientServerEndpoints -ServerUrl $server -Rfc3161Path 'https://other.test/sign' }
     }
 

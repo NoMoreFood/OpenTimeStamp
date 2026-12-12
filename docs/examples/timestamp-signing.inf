@@ -6,6 +6,7 @@ Signature = "$Windows NT$"
 Subject = "CN=OpenTimeStamp Timestamp Authority"
 RequestType = PKCS10
 MachineKeySet = TRUE
+SecurityDescriptor = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
 Exportable = FALSE
 ProviderName = "Microsoft Software Key Storage Provider"
 KeyAlgorithm = RSA

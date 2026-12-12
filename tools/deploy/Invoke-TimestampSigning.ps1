@@ -2,24 +2,33 @@
 
 <#
 .SYNOPSIS
-Signs and verifies a file using an HTTP or HTTPS OpenTimeStamp server.
+Signs and verifies a file or publishes a ClickOnce project using OpenTimeStamp.
 .DESCRIPTION
-Stages the signature before replacing the input file. HTTPS uses a temporary,
-loopback-only transport for native signers that accept only HTTP timestamp URLs.
+File signing stages the signature before replacing the input. For ClickOnce,
+supply MSBuildPath and the project as LiteralPath. MSBuild uses the project's
+signing settings and accepts additional publish options in MSBuildArguments.
+HTTPS uses a temporary loopback transport for HTTP-only native signers.
 The upstream connection verifies the server's TLS certificate and never follows
 redirects. Certificate stores and application security settings are not changed.
 #>
 
-[CmdletBinding(SupportsShouldProcess = $true)]
+[CmdletBinding(DefaultParameterSetName = 'File', SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory = $true)][string]$LiteralPath,
     [Parameter(Mandatory = $true)][uri]$ServerUrl,
     [string]$Rfc3161Path = '/timestamp/rfc3161',
     [string]$AuthenticodePath = '/timestamp/authenticode',
-    [Parameter(Mandatory = $true)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CertificateThumbprint,
+    [Parameter(Mandatory = $true, ParameterSetName = 'ClickOnce')][string]$MSBuildPath,
+    [Parameter(ParameterSetName = 'ClickOnce')][string[]]$MSBuildArguments = @(),
+    [Parameter(Mandatory = $true, ParameterSetName = 'File')]
+    [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CertificateThumbprint,
+    [Parameter(ParameterSetName = 'File')]
     [ValidateSet('CurrentUser', 'LocalMachine')][string]$CertificateStoreLocation = 'CurrentUser',
+    [Parameter(ParameterSetName = 'File')]
     [ValidateSet('SignTool', 'PowerShell')][string]$Tool = 'SignTool',
+    [Parameter(ParameterSetName = 'File')]
     [string]$SignToolPath,
+    [Parameter(ParameterSetName = 'File')]
     [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$ExpectedTsaThumbprint,
     [switch]$AllowInsecureHttp
 )
@@ -31,20 +40,31 @@ $endpoints = Get-ClientServerEndpoints -ServerUrl $ServerUrl -Rfc3161Path $Rfc31
     -AuthenticodePath $AuthenticodePath -AllowInsecureHttp:$AllowInsecureHttp
 $timestampUrl = if ($Tool -eq 'PowerShell') { $endpoints.AuthenticodeUrl } else { $endpoints.Rfc3161Url }
 $file = Get-Item -LiteralPath $LiteralPath -ErrorAction Stop
-if ($file.PSIsContainer -or $file.Attributes -band [IO.FileAttributes]::ReadOnly) {
-    throw 'Select a writable file to sign.'
-}
-$certificate = Get-Item -LiteralPath "Cert:\$CertificateStoreLocation\My\$CertificateThumbprint"
-if (-not $certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
-if ($Tool -eq 'SignTool') {
-    if (-not $SignToolPath) {
-        $command = Get-Command signtool.exe -ErrorAction SilentlyContinue
-        if (-not $command) { throw 'Supply SignToolPath or place SignTool on PATH.' }
-        $SignToolPath = $command.Source
+$publish = $PSCmdlet.ParameterSetName -eq 'ClickOnce'
+if ($publish) {
+    if ($file.PSIsContainer -or $file.Extension -notin '.csproj', '.vbproj') {
+        throw 'Select a ClickOnce project to publish.'
     }
-    $SignToolPath = (Get-Item -LiteralPath $SignToolPath -ErrorAction Stop).FullName
+    $builder = Get-Item -LiteralPath $MSBuildPath -ErrorAction Stop
+    if ($builder.PSIsContainer -or $builder.Name -ne 'MSBuild.exe') { throw 'Supply the path to MSBuild.exe.' }
+    if (-not $PSCmdlet.ShouldProcess($file.FullName, "Publish ClickOnce with '$timestampUrl'")) { return }
 }
-if (-not $PSCmdlet.ShouldProcess($file.FullName, "Sign and verify with '$timestampUrl'")) { return }
+else {
+    if ($file.PSIsContainer -or $file.Attributes -band [IO.FileAttributes]::ReadOnly) {
+        throw 'Select a writable file to sign.'
+    }
+    $certificate = Get-Item -LiteralPath "Cert:\$CertificateStoreLocation\My\$CertificateThumbprint"
+    if (-not $certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
+    if ($Tool -eq 'SignTool') {
+        if (-not $SignToolPath) {
+            $command = Get-Command signtool.exe -ErrorAction SilentlyContinue
+            if (-not $command) { throw 'Supply SignToolPath or place SignTool on PATH.' }
+            $SignToolPath = $command.Source
+        }
+        $SignToolPath = (Get-Item -LiteralPath $SignToolPath -ErrorAction Stop).FullName
+    }
+    if (-not $PSCmdlet.ShouldProcess($file.FullName, "Sign and verify with '$timestampUrl'")) { return }
+}
 
 if (-not ('OpenTimeStamp.Clients.TimestampTransport' -as [type])) {
     $compilerParameters = @{}
@@ -75,6 +95,7 @@ namespace OpenTimeStamp.Clients
         private int disposed;
         public string Url { get; private set; }
         public string Error { get; private set; }
+        public volatile bool ReturnedTimestamp;
 
         public TimestampTransport(string url)
         {
@@ -212,6 +233,7 @@ namespace OpenTimeStamp.Clients
                                 result.Write(buffer, 0, read);
                             }
                             Reply(stream, 200, response.Content.Headers.ContentType.ToString(), result.ToArray());
+                            ReturnedTimestamp = true;
                         }
                     }
                 }
@@ -239,20 +261,31 @@ namespace OpenTimeStamp.Clients
 '@
 }
 
-$stage = Join-Path $file.DirectoryName ('.opentimestamp-' + [guid]::NewGuid().ToString('N') + '-' + $file.Name)
-$backup = $file.FullName + '.OpenTimeStamp-' + [guid]::NewGuid().ToString('N') + '.bak'
-$transport = $null
+$stage = $backup = $transport = $null
 try {
-    $originalHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
-    [IO.File]::Copy($file.FullName, $stage, $false)
-    if ((Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash -ne $originalHash) {
-        throw 'The input file changed while it was copied; its newer contents were preserved.'
-    }
     if (([uri]$timestampUrl).Scheme -eq 'https') {
         $transport = New-Object OpenTimeStamp.Clients.TimestampTransport $timestampUrl
         $nativeTimestampUrl = $transport.Url
     }
     else { $nativeTimestampUrl = $timestampUrl }
+    if ($publish) {
+        # ClickOnce uses SignTool for the executable and the manifest signer for both XML files.
+        $timestampProperty = "/p:ManifestTimestampUrl=$nativeTimestampUrl"
+        & $builder.FullName $file.FullName /target:Publish @MSBuildArguments $timestampProperty
+        if ($LASTEXITCODE -ne 0) { throw "ClickOnce publish failed with MSBuild exit code $LASTEXITCODE." }
+        if ($transport -and -not $transport.ReturnedTimestamp) {
+            throw 'MSBuild did not request a timestamp. Check ClickOnce manifest signing and the publish profile.'
+        }
+        return
+    }
+
+    $stage = Join-Path $file.DirectoryName ('.opentimestamp-' + [guid]::NewGuid().ToString('N') + '-' + $file.Name)
+    $backup = $file.FullName + '.OpenTimeStamp-' + [guid]::NewGuid().ToString('N') + '.bak'
+    $originalHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    [IO.File]::Copy($file.FullName, $stage, $false)
+    if ((Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash -ne $originalHash) {
+        throw 'The input file changed while it was copied; its newer contents were preserved.'
+    }
     if ($Tool -eq 'PowerShell') {
         $signature = Set-AuthenticodeSignature -LiteralPath $stage -Certificate $certificate `
             -HashAlgorithm SHA256 -TimestampServer $nativeTimestampUrl

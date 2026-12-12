@@ -36,6 +36,7 @@ New-MinimalPdf -Path $inputPath
 $testId = 'OTS' + [Guid]::NewGuid().ToString('N')
 $fieldName = "OpenTimeStampSignature$testId"
 $runName = "${testId}Run"
+$timerName = "${testId}Timer"
 $pollName = "${testId}Poll"
 $resultName = "${testId}Result"
 $javascriptDirectory = Get-AcrobatJavaScriptDirectory -AcrobatPath $acrobatPath
@@ -100,10 +101,10 @@ var $runName = app.trustedFunction(function () {
 function $pollName() {
     ${testId}Attempts++;
     if ($runName()) return;
-    if (${testId}Attempts < 120) app.setTimeOut("$pollName()", 500);
+    if (${testId}Attempts < 120) $timerName = app.setTimeOut("$pollName()", 500);
 }
 
-app.setTimeOut("$pollName()", 750);
+var $timerName = app.setTimeOut("$pollName()", 750);
 "@
 
 $acrobat = $null
@@ -120,17 +121,21 @@ try {
     $acrobat = New-Object -ComObject AcroExch.App
     $avDocument = New-Object -ComObject AcroExch.AVDoc
     Assert-Condition $avDocument.Open($inputPath, '') "Acrobat could not open '$inputPath'."
-    $acrobat.Show()
+    [void]$acrobat.Show()
 
-    $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    while (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf) -and [DateTime]::UtcNow -lt $deadline) {
+    # The unified Acrobat installer can expose COM classes without access to full document automation.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf) -and $timer.Elapsed.TotalSeconds -lt 60) {
+        if ($timer.Elapsed.TotalSeconds -ge 5 -and -not $avDocument.IsValid()) {
+            throw 'Acrobat did not open an automation document. Verify full Acrobat is licensed and active for this user.'
+        }
         Start-Sleep -Milliseconds 250
     }
     Assert-Condition (Test-Path -LiteralPath $artifactPath -PathType Leaf) `
         'Acrobat did not produce the signed PDF within 60 seconds. Check that Acrobat JavaScript is enabled.'
     Start-Sleep -Milliseconds 500
 
-    $avDocument.Close($false)
+    [void]$avDocument.Close(1)
     Release-ComObject $avDocument
     $avDocument = $null
     $signedAvDocument = New-Object -ComObject AcroExch.AVDoc
@@ -155,14 +160,14 @@ catch {
 }
 finally {
     if ($signedAvDocument) {
-        try { [void]$signedAvDocument.Close($false) }
+        try { [void]$signedAvDocument.Close(1) }
         catch {
             $cleanupFailures.Add([InvalidOperationException]::new(
                 'The signed Acrobat document could not be closed during cleanup.', $_.Exception))
         }
     }
     if ($avDocument) {
-        try { [void]$avDocument.Close($false) }
+        try { [void]$avDocument.Close(1) }
         catch {
             $cleanupFailures.Add([InvalidOperationException]::new(
                 'The unsigned Acrobat document could not be closed during cleanup.', $_.Exception))

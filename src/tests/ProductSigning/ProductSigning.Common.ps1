@@ -278,6 +278,8 @@ function Invoke-SignToolVerify {
 function Test-ExpectedSignToolUntrustedRootFailure {
     param([Parameter(Mandatory)][string]$Message)
 
+    # SignTool can wrap the untrusted root diagnostic across two lines.
+    $Message = $Message -replace '\broot[\r\n]+[ \t]+certificate\b', 'root certificate'
     $untrustedRootPattern = '(?i)(0x800b0109|CERT_E_UNTRUSTEDROOT|' +
         'root certificate which is not trusted by the trust provider)'
     $hasExpectedTrustFailure = $Message -match $untrustedRootPattern
@@ -509,18 +511,27 @@ function Get-OfficeTimestampPolicyConflict {
     return $null
 }
 
-function Test-OfficeVbaSipInstalled {
-    $roots = @(
-        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0',
-        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0'
-    )
-    foreach ($root in $roots) {
-        $path = Join-Path $root 'CryptSIPDllGetSignedDataMsg\{9FA65764-C36F-4319-9737-658A34585BB7}'
-        $registration = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
-        if ($registration -and $registration.FuncName -eq 'MsoVBADigSigGetSignedDataMsg') { return $true }
+function Get-OfficeVbaSignToolPath {
+    # Match the OOXML VBA provider to the registry view used by SignTool.
+    $subject = '{6E64D5BD-CEB0-4B66-B4A0-15AC71775C48}'
+    $path = "SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\$subject"
+    foreach ($architecture in 'x64', 'x86') {
+        $view = if ($architecture -eq 'x64') { 'Registry64' } else { 'Registry32' }
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $view)
+        $key = $null
+        try {
+            $key = $machine.OpenSubKey($path)
+            if (-not $key -or $key.GetValue('FuncName') -notin 'VBASipGetSignedDataMsg', '_VBASipGetSignedDataMsg@20') {
+                continue
+            }
+            $tool = Get-SignToolPath -Architecture $architecture
+            if ($tool) { return $tool }
+        }
+        finally {
+            if ($key) { $key.Dispose() }
+            $machine.Dispose()
+        }
     }
-
-    return $false
 }
 
 function Get-DerObjectBytes {
@@ -656,7 +667,7 @@ function New-MinimalPdf {
         ('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources ' +
             '<< /Font << /F1 4 0 R >> >> /Contents 5 0 R >>'),
         '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-        "<< /Length $([Text.Encoding]::ASCII.GetByteCount($streamText)) >>`nstream`n$streamText" + 'endstream'
+        "<< /Length $([Text.Encoding]::ASCII.GetByteCount($streamText)) >>`nstream`n${streamText}endstream"
     )
     $builder = [Text.StringBuilder]::new("%PDF-1.4`n%OpenTimeStamp`n")
     $offsets = [System.Collections.Generic.List[int]]::new()

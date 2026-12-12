@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory = $true)][string]$MsiPath,
     [Parameter(Mandatory = $true)][string]$UpgradeMsiPath,
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$SiteName,
-    [Parameter(Mandatory = $true)][string]$OutputDirectory
+    [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [switch]$UpgradeOnly
 )
 
 Set-StrictMode -Version Latest
@@ -128,8 +129,8 @@ function Get-DeploymentSnapshot {
         $configuration = $manager.GetApplicationHostConfiguration()
         return [pscustomobject]@{
             Bindings = $site.SelectSingleNode('./bindings').OuterXml
-            Endpoints = @(Get-ItemPropertyValue -LiteralPath 'HKLM:\Software\OpenTimeStamp\Installer' `
-                -Name Endpoints -ErrorAction SilentlyContinue)
+            Endpoints = @(Get-Item -LiteralPath 'HKLM:\Software\OpenTimeStamp\Installer' -ErrorAction SilentlyContinue |
+                ForEach-Object { $_.GetValue('Endpoints') } | Where-Object { $_ })
             Application = if ($application.Count) { $application[0].OuterXml } else { $null }
             Pool = if ($pool.Count) { $pool[0].OuterXml } else { $null }
             PoolState = if ($manager.ApplicationPools['OpenTimeStamp']) {
@@ -184,6 +185,62 @@ foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
         'ContainerInherit,ObjectInherit', 'None', 'Allow'))
 }
 [IO.Directory]::CreateDirectory($OutputDirectory, $security) | Out-Null
+
+# Check the upgrade with both original packages on a fresh site.
+if ($UpgradeOnly) {
+    $packages = @(foreach ($file in $MsiPath, $UpgradeMsiPath) {
+        $database = $installer.OpenDatabase($file, 0)
+        try {
+            [pscustomobject]@{
+                Product = Get-DatabaseValue $database "SELECT Value FROM Property WHERE Property = 'ProductCode'"
+                Version = [version](Get-DatabaseValue $database (
+                    "SELECT Value FROM Property WHERE Property = 'ProductVersion'"))
+                Family = Get-DatabaseValue $database "SELECT Value FROM Property WHERE Property = 'UpgradeCode'"
+            }
+        }
+        finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database) }
+    })
+    $old, $new = $packages
+    if ($old.Family -ne $new.Family -or $old.Product -eq $new.Product -or $old.Version -ge $new.Version) {
+        throw 'Specify an earlier release and a newer major upgrade of the same product.'
+    }
+
+    Invoke-MsiCheck -Name 'prior-release' -ExpectedExitCode 0 -Arguments (
+        "/i `"$MsiPath`" IISSITENAME=$SiteName RFC3161PATH=/sign/rfc HEALTHPATH=/status")
+    $before = Get-DeploymentSnapshot
+    $state = Join-Path $deploymentRoot 'App_Data\issuance.state'
+    $stateHash = (Get-FileHash -LiteralPath $state).Hash
+    [xml]$priorConfig = Get-Content -LiteralPath (Join-Path $before.Path 'Web.config') -Raw
+    if (-not $before.Application -or $before.PoolState -ne 'Started' -or $installer.ProductState($old.Product) -ne 5) {
+        throw 'The prior release did not install and start.'
+    }
+    Write-Host "PASS installed prior release $($old.Version)"
+
+    Invoke-MsiCheck -Name 'upgrade-success' -ExpectedExitCode 0 `
+        -Arguments "/i `"$UpgradeMsiPath`" IISSITENAME=$SiteName"
+    $after = Get-DeploymentSnapshot
+    if (-not $after.Application -or $after.PoolState -ne 'Started' -or $before.Path -eq $after.Path -or
+        $installer.ProductState($old.Product) -eq 5 -or $installer.ProductState($new.Product) -ne 5) {
+        throw 'The newer release did not replace the prior product and start its application.'
+    }
+    [xml]$activeConfig = Get-Content -LiteralPath (Join-Path $after.Path 'Web.config') -Raw
+    foreach ($key in 'Rfc3161Path', 'AuthenticodePath', 'TimestampPath', 'HealthPath') {
+        $query = "/configuration/appSettings/add[@key='$key']"
+        $prior = $priorConfig.SelectSingleNode($query)
+        $active = $activeConfig.SelectSingleNode($query)
+        if ($prior -and (-not $active -or $active.GetAttribute('value') -cne $prior.GetAttribute('value'))) {
+            throw "Upgrade changed the configured $key."
+        }
+    }
+    if ((Get-FileHash -LiteralPath $state).Hash -ne $stateHash -or $after.Bindings -ne $before.Bindings -or
+        -not $after.Endpoints.Count -or
+        ($before.Endpoints.Count -and (Compare-Object $before.Endpoints $after.Endpoints))) {
+        throw 'Upgrade changed issuance state, IIS bindings, or published routes.'
+    }
+    Write-Host "PASS upgrade to $($new.Version) preserves issuance state, bindings, and public routes"
+    return
+}
+
 $fresh = New-FailingPackage -Name 'fresh' -Operation Install
 $installed = New-FailingPackage -Name 'installed' -Operation Uninstall
 $sourceDatabase = $installer.OpenDatabase($MsiPath, 0)
