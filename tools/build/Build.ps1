@@ -93,7 +93,7 @@ if (-not $SkipTests) {
             throw "Regression tests were not found at '$testScript'."
         }
         Write-Host "Running $suite under Windows PowerShell 5.1"
-        & $windowsPowerShell -NoLogo -NoProfile -ExecutionPolicy Bypass -File $testScript
+        & $windowsPowerShell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $testScript
         if ($LASTEXITCODE -ne 0) {
             throw "$suite failed with exit code $LASTEXITCODE."
         }
