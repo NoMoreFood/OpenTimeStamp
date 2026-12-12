@@ -1165,7 +1165,11 @@ public sealed class PersistenceAndConfigurationTests
             var expiredDaily = Path.Combine(logDirectory, "timestamp-20260716.jsonl");
             var expiredHourly = Path.Combine(logDirectory, "timestamp-20260717-13.jsonl");
             var expiredWeekly = Path.Combine(logDirectory, "timestamp-week-20260629.jsonl");
+            var future = Path.Combine(logDirectory, "timestamp-99991231.jsonl");
+            var notAWeekStart = Path.Combine(logDirectory, "timestamp-week-20260630.jsonl");
             var expiresNextHour = Path.Combine(logDirectory, "timestamp-20260717-14.jsonl");
+            File.WriteAllText(future, "{}" + Environment.NewLine);
+            File.WriteAllText(notAWeekStart, "{}" + Environment.NewLine);
             File.WriteAllText(expiredDaily, "{}" + Environment.NewLine, new UTF8Encoding(false));
             File.WriteAllText(expiredHourly, "{}" + Environment.NewLine, new UTF8Encoding(false));
             File.WriteAllText(expiredWeekly, "{}" + Environment.NewLine, new UTF8Encoding(false));
@@ -1188,6 +1192,8 @@ public sealed class PersistenceAndConfigurationTests
             AssertEx.False(File.Exists(expiredDaily));
             AssertEx.False(File.Exists(expiredHourly));
             AssertEx.False(File.Exists(expiredWeekly));
+            AssertEx.True(File.Exists(future));
+            AssertEx.True(File.Exists(notAWeekStart));
             AssertEx.True(File.Exists(expiresNextHour));
 
             var cleanupAfterPruningToggle = Path.Combine(logDirectory, "timestamp-20260715-11.jsonl");

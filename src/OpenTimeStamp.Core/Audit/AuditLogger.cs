@@ -223,7 +223,7 @@ public sealed class AuditLogger
             // Run retention once per configured UTC rollover period and only after the
             // current record is durable. Retry failed passes at a bounded cadence, while
             // allowing one inaccessible file to leave independently removable files unaffected.
-            var threshold = nowUtc.AddDays(-Math.Max(1, retentionDays));
+            var thresholdTicks = nowUtc.Ticks - (Math.Max(1, retentionDays) * TimeSpan.TicksPerDay);
             var cleanupComplete = true;
             Exception? cleanupFailure = null;
             try
@@ -233,7 +233,7 @@ public sealed class AuditLogger
                              "timestamp-*.jsonl",
                              SearchOption.TopDirectoryOnly))
                 {
-                    if (TryGetLogPeriodEndUtc(file, out var periodEndUtc) && periodEndUtc <= threshold)
+                    if (IsExpiredLog(file, thresholdTicks))
                     {
                         try
                         {
@@ -319,29 +319,30 @@ public sealed class AuditLogger
         _ => nowUtc.Date
     };
 
-    private static bool TryGetLogPeriodEndUtc(string path, out DateTime periodEndUtc)
+    private static bool IsExpiredLog(string path, long thresholdTicks)
     {
+        // Compare elapsed ticks so a future file's period end cannot overflow DateTime.
         var name = Path.GetFileNameWithoutExtension(path);
+        if (!name.StartsWith("timestamp-", StringComparison.Ordinal) ||
+            !path.EndsWith(".jsonl", StringComparison.Ordinal)) return false;
+
         if (name.Length == 18 && TryParseLogPeriod(name.Substring(10), "yyyyMMdd", out var dailyStartUtc))
         {
-            periodEndUtc = dailyStartUtc.AddDays(1);
-            return true;
+            return thresholdTicks - dailyStartUtc.Ticks >= TimeSpan.TicksPerDay;
         }
 
         if (name.Length == 21 && TryParseLogPeriod(name.Substring(10), "yyyyMMdd-HH", out var hourlyStartUtc))
         {
-            periodEndUtc = hourlyStartUtc.AddHours(1);
-            return true;
+            return thresholdTicks - hourlyStartUtc.Ticks >= TimeSpan.TicksPerHour;
         }
 
         if (name.Length == 23 && name.StartsWith("timestamp-week-", StringComparison.Ordinal) &&
             TryParseLogPeriod(name.Substring(15), "yyyyMMdd", out var weeklyStartUtc))
         {
-            periodEndUtc = weeklyStartUtc.AddDays(7);
-            return true;
+            return weeklyStartUtc.DayOfWeek == DayOfWeek.Monday &&
+                thresholdTicks - weeklyStartUtc.Ticks >= 7 * TimeSpan.TicksPerDay;
         }
 
-        periodEndUtc = default;
         return false;
     }
 
