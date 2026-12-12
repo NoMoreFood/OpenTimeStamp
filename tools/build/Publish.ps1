@@ -349,26 +349,13 @@ try {
         throw "Web publish failed with exit code $publishExitCode."
     }
 
-    $requiredFiles = @(
-        (Join-Path $OutputPath 'web.config'),
-        (Join-Path $OutputPath 'bin\OpenTimeStamp.Web.dll'),
-        (Join-Path $OutputPath 'bin\OpenTimeStamp.Core.dll');
-        Get-OpenTimeStampRequiredRuntimeAssemblies | ForEach-Object {
-            Join-Path $OutputPath "bin\$_"
-        })
-
-    foreach ($requiredFile in $requiredFiles) {
-        if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
-            throw "The publish completed without required file '$requiredFile'."
-        }
-    }
-
     # Mutable state must never be part of a release. The IIS installer owns a
     # separately marked data directory and refuses unmanifested files.
     if (Test-Path -LiteralPath $publishedAppData) {
         throw "The published payload unexpectedly contains App_Data. Configure the project to exclude mutable state."
     }
 
+    Assert-OpenTimeStampRuntimeAssemblies -PayloadPath $OutputPath
     $manifestPath = New-OpenTimeStampDeploymentManifest -PayloadPath $OutputPath
     Assert-OpenTimeStampPublishedPayload -PayloadPath $OutputPath -AllowPublishMarker | Out-Null
 }

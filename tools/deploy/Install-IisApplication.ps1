@@ -1472,12 +1472,7 @@ else {
     $manifest = Assert-OpenTimeStampPublishedPayload -PayloadPath $SourcePath -AllowPublishMarker
 }
 
-foreach ($requiredRuntimeAssembly in @(Get-OpenTimeStampRequiredRuntimeAssemblies)) {
-    $requiredAssemblyPath = Join-Path $SourcePath "bin\$requiredRuntimeAssembly"
-    if (-not (Test-Path -LiteralPath $requiredAssemblyPath -PathType Leaf)) {
-        throw "The published payload does not contain required assembly '$requiredAssemblyPath'."
-    }
-}
+Assert-OpenTimeStampRuntimeAssemblies -PayloadPath $SourcePath
 
 Assert-OpenTimeStampIisProcessBitness
 Assert-OpenTimeStampIisSharedConfigurationDisabled

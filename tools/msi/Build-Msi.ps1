@@ -171,6 +171,7 @@ try {
     Write-Host 'Preparing the manifested IIS payload for the MSI.'
     & $resolvedMSBuild @publishArguments
     if ($LASTEXITCODE -ne 0) { throw "MSI payload publish failed with exit code $LASTEXITCODE." }
+    Assert-OpenTimeStampRuntimeAssemblies -PayloadPath $payloadPath
     New-OpenTimeStampDeploymentManifest -PayloadPath $payloadPath | Out-Null
     Assert-OpenTimeStampPublishedPayload -PayloadPath $payloadPath | Out-Null
 

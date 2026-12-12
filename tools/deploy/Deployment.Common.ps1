@@ -28,15 +28,24 @@ function Initialize-OpenTimeStampEventLog {
     finally { $eventLog.Dispose() }
 }
 
-function Get-OpenTimeStampRequiredRuntimeAssemblies {
-    return [string[]]@(
+function Assert-OpenTimeStampRuntimeAssemblies {
+    param([Parameter(Mandatory = $true)][string]$PayloadPath)
+
+    $assemblies = @(
         'Microsoft.Bcl.Cryptography.dll',
+        'Microsoft.Bcl.HashCode.dll',
         'System.Buffers.dll',
         'System.Formats.Asn1.dll',
         'System.Memory.dll',
         'System.Numerics.Vectors.dll',
         'System.Runtime.CompilerServices.Unsafe.dll',
         'System.Security.Cryptography.Pkcs.dll')
+    foreach ($assembly in $assemblies) {
+        $path = Join-Path $PayloadPath "bin\$assembly"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "The published payload does not contain required assembly '$path'."
+        }
+    }
 }
 
 function Get-OpenTimeStampFullPath {

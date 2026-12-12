@@ -1547,12 +1547,37 @@ catch {
 
     }
 
+    Invoke-Test 'Incomplete runtime dependencies block publishing, packaging, and installation' {
+        $payload = Join-Path $testRoot 'runtime-dependencies'
+        New-TestPayload -Path $payload
+        $assemblies = @(
+            'Microsoft.Bcl.Cryptography.dll',
+            'Microsoft.Bcl.HashCode.dll',
+            'System.Buffers.dll',
+            'System.Formats.Asn1.dll',
+            'System.Memory.dll',
+            'System.Numerics.Vectors.dll',
+            'System.Runtime.CompilerServices.Unsafe.dll',
+            'System.Security.Cryptography.Pkcs.dll'
+        )
+        foreach ($assembly in $assemblies) {
+            [IO.File]::WriteAllText((Join-Path $payload "bin\$assembly"), 'dependency')
+        }
+        Assert-OpenTimeStampRuntimeAssemblies -PayloadPath $payload
+        foreach ($assembly in $assemblies) {
+            $path = Join-Path $payload "bin\$assembly"
+            Remove-Item -LiteralPath $path
+            Assert-Throws { Assert-OpenTimeStampRuntimeAssemblies -PayloadPath $payload } `
+                "A payload missing '$assembly' was accepted."
+            [IO.File]::WriteAllText($path, 'dependency')
+        }
+    }
+
     Invoke-Test 'Publisher pins the exact directory and rejects destructive state paths' {
         $publish = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools\build\Publish.ps1') -Raw
         $build = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools\build\Build.ps1') -Raw
         $buildCommon = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools\build\Build.Common.ps1') -Raw
-        $deploymentCommon = Get-Content -LiteralPath `
-            (Join-Path $repositoryRoot 'tools\deploy\Deployment.Common.ps1') -Raw
+        $msiBuild = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools\msi\Build-Msi.ps1') -Raw
         $installer = Get-Content -LiteralPath (Join-Path $repositoryRoot 'tools\deploy\Install-IisApplication.ps1') -Raw
         $coreProject = Get-Content -LiteralPath `
             (Join-Path $repositoryRoot 'src\OpenTimeStamp.Core\OpenTimeStamp.Core.csproj') -Raw
@@ -1566,22 +1591,10 @@ catch {
                 'ownershipVerifiedAfterPin', 'contains App_Data', 'MSBuild property parsing')) {
             Assert-True ($publish -match [regex]::Escape($token)) "Publish safeguard '$token' is missing."
         }
-        $requiredRuntimeAssemblies = @(
-            'Microsoft.Bcl.Cryptography.dll',
-            'System.Buffers.dll',
-            'System.Formats.Asn1.dll',
-            'System.Memory.dll',
-            'System.Numerics.Vectors.dll',
-            'System.Runtime.CompilerServices.Unsafe.dll',
-            'System.Security.Cryptography.Pkcs.dll'
-        )
-        foreach ($requiredRuntimeAssembly in $requiredRuntimeAssemblies) {
-            Assert-True ($deploymentCommon -match [regex]::Escape($requiredRuntimeAssembly)) `
-                "Shared deployment metadata does not require runtime assembly '$requiredRuntimeAssembly'."
-        }
-        Assert-True ($publish -match 'Get-OpenTimeStampRequiredRuntimeAssemblies' -and
-            $installer -match 'Get-OpenTimeStampRequiredRuntimeAssemblies') `
-            'Publisher and installer do not share the required runtime assembly list.'
+        Assert-True ($publish -match 'Assert-OpenTimeStampRuntimeAssemblies' -and
+            $msiBuild -match 'Assert-OpenTimeStampRuntimeAssemblies' -and
+            $installer -match 'Assert-OpenTimeStampRuntimeAssemblies') `
+            'Publisher, MSI build, and installer do not share runtime dependency validation.'
         Assert-Equal 'true' ([string]$directoryPackagesProps.Project.PropertyGroup.ManagePackageVersionsCentrally) `
             'Central Package Management is not enabled.'
         foreach ($package in @('Microsoft.Bcl.Cryptography', 'Microsoft.CodeAnalysis.NetAnalyzers',
