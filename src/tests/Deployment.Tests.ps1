@@ -172,6 +172,44 @@ try {
         }
     }
 
+    Invoke-Test 'Development certificate export commits only to the specified file' {
+        $subject = 'CN=OpenTimeStamp Export Test ' + [Guid]::NewGuid().ToString('N')
+        $scriptPath = Join-Path $repositoryRoot 'tools\deploy\New-DevelopmentTsaCertificate.ps1'
+        $directory = Join-Path $testRoot 'certificate-export'
+        New-Item -ItemType Directory -Path $directory | Out-Null
+        $workingDirectory = [Environment]::CurrentDirectory
+        Push-Location -LiteralPath $directory
+        try {
+            [Environment]::CurrentDirectory = $testRoot
+            Assert-Throws {
+                & $scriptPath -StoreLocation CurrentUser -Subject $subject -ExportPublicCertificatePath '.' `
+                    -Confirm:$false
+            } 'Certificate export accepted a directory as the file name.'
+            Assert-Equal 0 @(Get-ChildItem -LiteralPath $directory -Force).Count 'Export left a staged file.'
+
+            $name = 'development.cer'
+            $path = Join-Path $directory $name
+            [IO.File]::WriteAllText($path, 'replace')
+            $result = & $scriptPath -StoreLocation CurrentUser -Subject $subject -ExportPublicCertificatePath $name `
+                -Confirm:$false -WarningAction SilentlyContinue
+            Assert-Equal $path $result.PublicCertificatePath 'Export resolved outside the current location.'
+            $exported = [Security.Cryptography.X509Certificates.X509Certificate2]::new($path)
+            try {
+                Assert-Equal $result.Thumbprint $exported.Thumbprint 'The export did not match the created certificate.'
+                Assert-True (-not $exported.HasPrivateKey) 'The export included a private key.'
+            }
+            finally { $exported.Dispose() }
+        }
+        finally {
+            [Environment]::CurrentDirectory = $workingDirectory
+            Pop-Location
+            $created = @(Get-ChildItem -LiteralPath Cert:\CurrentUser\My | Where-Object Subject -EQ $subject)
+            foreach ($certificate in $created) {
+                Remove-Item -LiteralPath $certificate.PSPath -DeleteKey -Force
+            }
+        }
+    }
+
     Invoke-Test 'Persisted key names cannot escape their machine-key directory' {
         $keyDirectory = Join-Path $testRoot 'machine-keys'
         New-Item -ItemType Directory -Path $keyDirectory | Out-Null

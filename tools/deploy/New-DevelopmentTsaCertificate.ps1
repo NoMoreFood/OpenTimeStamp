@@ -77,6 +77,16 @@ if (-not $PSCmdlet.ShouldProcess("$StoreLocation\My", "Create short-lived develo
 $certificate = $null
 $certificatePath = $null
 $exportPath = $null
+if (-not [string]::IsNullOrWhiteSpace($ExportPublicCertificatePath)) {
+    $provider = $drive = $null
+    $exportPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+        $ExportPublicCertificatePath, [ref]$provider, [ref]$drive)
+    if ($provider.Name -ne 'FileSystem' -or [IO.Directory]::Exists($exportPath) -or
+        [string]::IsNullOrEmpty([IO.Path]::GetFileName($exportPath))) {
+        throw 'ExportPublicCertificatePath must name a file.'
+    }
+}
+
 $stagedExportPath = $null
 $createdExportDirectory = $false
 $grantResult = $null
@@ -95,8 +105,7 @@ try {
         throw 'Certificate creation did not produce a timestamping-only EKU.'
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($ExportPublicCertificatePath)) {
-        $exportPath = [System.IO.Path]::GetFullPath($ExportPublicCertificatePath)
+    if ($null -ne $exportPath) {
         $exportDirectory = Split-Path -Parent $exportPath
         if (-not (Test-Path -LiteralPath $exportDirectory -PathType Container)) {
             New-Item -ItemType Directory -Path $exportDirectory -Force | Out-Null
@@ -115,7 +124,13 @@ try {
     }
 
     if ($null -ne $stagedExportPath) {
-        Move-Item -LiteralPath $stagedExportPath -Destination $exportPath -Force
+        # Commit the staged certificate to the exact file without first deleting a prior export.
+        if ([IO.File]::Exists($exportPath)) {
+            [IO.File]::Replace($stagedExportPath, $exportPath, [NullString]::Value)
+        }
+        else {
+            [IO.File]::Move($stagedExportPath, $exportPath)
+        }
         $stagedExportPath = $null
     }
 
