@@ -582,16 +582,17 @@ function Resolve-OpenTimeStampRoutePaths {
         if ($null -ne $Existing -and $null -ne $Existing[$key]) { $paths[$key] = [string]$Existing[$key] }
         if ($null -ne $Requested -and $Requested.ContainsKey($key)) { $paths[$key] = [string]$Requested[$key] }
         $value = [string]$paths[$key]
-        if ($value.Length -gt 256 -or $value -cnotmatch "\A/?[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z" -or
+        if (-not $value.StartsWith('/', [StringComparison]::Ordinal)) { $value = '/' + $value }
+        if ($value.Length -gt 256 -or $value -cnotmatch "\A/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z" -or
             [regex]::IsMatch($value,
                 "(?:\A|/)(?:admin|bin|App_Data|App_Code|App_GlobalResources|App_LocalResources|" +
                 "App_WebReferences|App_Browsers|aspnet_client)(?:/|\z)",
                 [Text.RegularExpressions.RegexOptions]'IgnoreCase,CultureInvariant') -or
-            -not $used.Add($value.TrimStart("/"))) {
+            -not $used.Add($value)) {
             throw ("$key must be a unique path of letters, numbers, underscores, or hyphens, " +
                 "separated by slashes, outside reserved IIS and admin paths.")
         }
-        $paths[$key] = "/" + $value.TrimStart("/")
+        $paths[$key] = $value
     }
     return $paths
 }

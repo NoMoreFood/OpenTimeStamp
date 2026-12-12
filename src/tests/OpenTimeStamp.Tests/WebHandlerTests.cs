@@ -101,7 +101,7 @@ public sealed class WebHandlerTests
     {
         foreach (var path in new[] { "", "/admin", "/ADMIN/health", "/bin/probe", "/sign/App_Data",
             "/health", "/timestamp/rfc3161/", "/../health", "/x%2fy", "/x?y", "/x#y", "/{route}",
-            "/sign.dll", "https://other.test/sign", new string('x', 257) })
+            "/sign.dll", "https://other.test/sign", new string('x', 256), "/" + new string('x', 256) })
         {
             AssertEx.Throws<System.Configuration.ConfigurationErrorsException>(() =>
                 _ = new PublicRoutes(new NameValueCollection { ["Rfc3161Path"] = path }));

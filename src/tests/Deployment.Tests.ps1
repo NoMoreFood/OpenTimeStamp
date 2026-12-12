@@ -2272,6 +2272,14 @@ namespace OpenTimeStamp.Issuance {
         $document = Read-OpenTimeStampXmlDocument -Path (Join-Path $payload 'Web.config')
         Assert-Equal '/sign/rfc' $document.SelectSingleNode(
             "/configuration/appSettings/add[@key='Rfc3161Path']").value 'Upgrade lost the configured route.'
+
+        # The leading slash counts toward the limit even when setup supplies it.
+        $longest = Resolve-OpenTimeStampRoutePaths -Requested @{ HealthPath = 'x' * 255 }
+        $retained = Resolve-OpenTimeStampRoutePaths -Existing $longest
+        Assert-Equal ('/' + ('x' * 255)) $retained.HealthPath 'The longest route did not survive an upgrade.'
+        Assert-Throws { Resolve-OpenTimeStampRoutePaths -Requested @{ HealthPath = 'x' * 256 } } `
+            'Setup accepted a path that cannot be staged with its leading slash.'
+
         $deployment = [pscustomobject]@{
             BaseUrls = @('http://tsa.example.test:8080/Tsa', 'https://secure.example.test/Tsa')
             TimestampPath = '/Tsa/sign/auto'; Rfc3161Path = '/Tsa/sign/rfc'

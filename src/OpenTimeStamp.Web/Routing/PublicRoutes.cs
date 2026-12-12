@@ -31,18 +31,19 @@ internal sealed class PublicRoutes
         string Read(string key, string fallback)
         {
             var path = settings[key] ?? fallback;
-            if (path.Length > 256 || !Regex.IsMatch(path, @"\A/?[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z") ||
+            if (!path.StartsWith("/", StringComparison.Ordinal)) path = "/" + path;
+            if (path.Length > 256 || !Regex.IsMatch(path, @"\A/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z") ||
                 Regex.IsMatch(path,
                     @"(?:\A|/)(?:admin|bin|App_Data|App_Code|App_GlobalResources|App_LocalResources|" +
                     @"App_WebReferences|App_Browsers|aspnet_client)(?:/|\z)",
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
-                !used.Add(path.TrimStart('/')))
+                !used.Add(path))
             {
                 throw new ConfigurationErrorsException(
                     key + " must be a unique path of letters, numbers, underscores, or hyphens, " +
                     "separated by slashes, outside reserved IIS and admin paths.");
             }
-            return "/" + path.TrimStart('/');
+            return path;
         }
     }
 
