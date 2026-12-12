@@ -230,10 +230,15 @@ public sealed class HandlerTests
     }
 
     [TestMethod(DisplayName = "RFC 3161 endpoint audits why certificate selection failed")]
-    public void Rfc3161AuditsCertificateFailure()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Rfc3161AuditsCertificateFailure(bool accessDenied)
     {
-        const string reason = "The selected certificate cannot be used: it expired last week.";
-        using var host = new HandlerTestHost(certificate: _ => throw new CertificateSelectionException(reason));
+        var reason = accessDenied ? "Private store access denied." : "The selected certificate expired last week.";
+        Exception failure = accessDenied
+            ? new UnauthorizedAccessException(reason)
+            : new CertificateSelectionException(reason);
+        using var host = new HandlerTestHost(certificate: _ => throw failure);
         host.Configure(EnableRfc3161);
 
         var response = Timestamp(
@@ -242,11 +247,13 @@ public sealed class HandlerTests
         AssertEx.Equal(200, response.StatusCode);
         AssertEx.Equal(2, TestFixtures.ExtractRfc3161Status(response.Body));
         AssertEx.Equal((int)Rfc3161FailureInfo.SystemFailure, TestFixtures.ExtractRfc3161FailureBit(response.Body));
-        AssertEx.False(Encoding.ASCII.GetString(response.Body).Contains("expired"),
+        AssertEx.False(Encoding.ASCII.GetString(response.Body).Contains(reason),
             "The cause is for the audit trail only; clients receive a generic status.");
         var audit = host.AuditLines().Single();
         AssertEx.Contains("\"result\":\"rejected\"", audit);
         AssertEx.Contains(reason, audit, "The audit record must say why no certificate could be selected.");
+        AssertEx.Contains("\"hashAlgorithmOid\":\"" + TestFixtures.Sha256Oid + "\"", audit);
+        AssertEx.Contains("\"messageImprint\":\"" + new string('0', 64) + "\"", audit);
     }
 
     [TestMethod(DisplayName = "Timestamp endpoint withholds a token whose audit record cannot be written")]

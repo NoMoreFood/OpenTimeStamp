@@ -356,7 +356,7 @@ internal sealed class TimestampHandler(TimestampProtocol protocol) : HttpTaskAsy
         {
             certificate = ServiceRuntime.GetSelectedCertificate(snapshot, cancellationToken);
         }
-        catch (CertificateSelectionException ex)
+        catch (Exception ex) when (CertificateRepository.IsSelectionFailure(ex))
         {
             // Answer with a standards-shaped rejection and keep the actual cause for the audit record.
             WriteRfc3161Result(context, configuration, identity, correlationId, stopwatch,
