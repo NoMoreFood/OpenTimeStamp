@@ -71,7 +71,7 @@ public sealed class IssuanceStateStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            if (!TryReadHighWaterMark(out _))
+            if (!TryReadHighWaterMark(out _, out var stagedIsNewer))
             {
                 if (ReadRecord(backupPath) is not null)
                 {
@@ -88,6 +88,10 @@ public sealed class IssuanceStateStore
                 }
 
                 Persist(migrated ?? DateTime.MinValue);
+            }
+            else if (stagedIsNewer)
+            {
+                PublishStagedRecord();
             }
 
             // Also finishes the cleanup of a migration that was interrupted after its commit.
@@ -113,7 +117,7 @@ public sealed class IssuanceStateStore
         using var storeLock = AcquireLock(TimeSpan.FromSeconds(10), cancellationToken);
         try
         {
-            var lastIssuedUtc = ReadHighWaterMark();
+            var lastIssuedUtc = ReadHighWaterMark(out var stagedIsNewer);
 
             // Sample after locking so waiting requests cannot report a false clock rollback.
             var utcNow = utcNowProvider().ToUniversalTime();
@@ -123,7 +127,8 @@ public sealed class IssuanceStateStore
             // This is the final cancellation boundary. Once the mark moves, the time is issued.
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Record the generation time durably before returning it to the caller.
+            // Publish a recovered mark before issuing at that time or reusing the staging file.
+            if (stagedIsNewer) PublishStagedRecord();
             if (generationTime != lastIssuedUtc) Persist(generationTime);
             return new IssuanceAllocation(CreateSerialNumber(), generationTime);
         }
@@ -150,7 +155,7 @@ public sealed class IssuanceStateStore
         using var storeLock = AcquireLock(TimeSpan.FromSeconds(5), CancellationToken.None);
         try
         {
-            var lastIssuedUtc = ReadHighWaterMark();
+            var lastIssuedUtc = ReadHighWaterMark(out _);
 
             // Compare against the clock after locking, just as issuance does.
             var utcNow = utcNowProvider().ToUniversalTime();
@@ -208,8 +213,8 @@ public sealed class IssuanceStateStore
         }
     }
 
-    private DateTime ReadHighWaterMark() =>
-        TryReadHighWaterMark(out var lastIssuedUtc)
+    private DateTime ReadHighWaterMark(out bool stagedIsNewer) =>
+        TryReadHighWaterMark(out var lastIssuedUtc, out stagedIsNewer)
             ? lastIssuedUtc
             : throw new IssuanceStateException(CurrentPaths().Any(File.Exists)
                 ? "Timestamp state is not valid. Restore it from backup, or rerun the installer to migrate " +
@@ -217,11 +222,12 @@ public sealed class IssuanceStateStore
                 : "Timestamp state has not been initialized.");
 
     // A backup alone can be older than an issued token, so only a published or staged mark is authoritative.
-    private bool TryReadHighWaterMark(out DateTime lastIssuedUtc)
+    private bool TryReadHighWaterMark(out DateTime lastIssuedUtc, out bool stagedIsNewer)
     {
         var published = ReadRecord(path);
         var staged = ReadRecord(temporaryPath);
-        var newest = published is null ? staged : staged is null ? published : Math.Max(published.Value, staged.Value);
+        stagedIsNewer = staged is not null && (published is null || staged > published);
+        var newest = stagedIsNewer ? staged : published;
 
         lastIssuedUtc = new DateTime(newest ?? 0, DateTimeKind.Utc);
         return newest is not null;
@@ -273,6 +279,11 @@ public sealed class IssuanceStateStore
             stream.Flush(true);
         }
 
+        PublishStagedRecord();
+    }
+
+    private void PublishStagedRecord()
+    {
         if (File.Exists(path))
         {
             File.Replace(temporaryPath, path, backupPath, true);

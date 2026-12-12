@@ -260,7 +260,19 @@ public sealed class PersistenceAndConfigurationTests
             File.WriteAllBytes(path, earlierRecord);
             File.WriteAllBytes(path + ".new", laterRecord);
             AssertEx.Throws<ClockRollbackException>(() => store.Validate(later.AddSeconds(-1), TimeSpan.Zero));
+            AssertEx.SequenceEqual(earlierRecord, File.ReadAllBytes(path), "Health checks must not publish state.");
+            AssertEx.Equal(later, store.Allocate(later, TimeSpan.Zero, false).GenerationTimeUtc);
+
+            // If another write stops partway through staging, the issued time must still be authoritative.
+            File.WriteAllBytes(path + ".new", [0x4f]);
+            AssertEx.Throws<ClockRollbackException>(() => store.Allocate(earlier, TimeSpan.Zero, false));
             AssertEx.Equal(later.AddTicks(1), store.Allocate(later, TimeSpan.Zero, true).GenerationTimeUtc);
+
+            // An interrupted initial publish may leave only the flushed sibling for setup to recover.
+            File.Move(path, path + ".new");
+            store.Initialize();
+            AssertEx.True(File.Exists(path));
+            AssertEx.Throws<ClockRollbackException>(() => store.Validate(later, TimeSpan.Zero));
 
             // A backup can be older than an issued token and must not recover a corrupt primary.
             var newest = later.AddTicks(1);
