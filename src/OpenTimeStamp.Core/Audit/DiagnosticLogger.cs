@@ -18,7 +18,7 @@ public sealed class DiagnosticLogger
     private readonly Action<string, EventLogEntryType, int> eventWriter;
     private readonly object gate = new();
     private readonly Dictionary<string, long> lastFailureReports = new(StringComparer.Ordinal);
-    private ServiceConfiguration configuration = new();
+    private ServiceConfiguration configuration = new() { PruneAuditLogs = false };
     private long nextEventLogAttempt;
     private string? fileWarning;
     private string? eventLogWarning;

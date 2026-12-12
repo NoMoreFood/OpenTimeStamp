@@ -116,7 +116,7 @@ internal sealed class AdminHandler : IHttpHandler
         }
         catch (ConfigurationErrorsException ex)
         {
-            configuration = new ServiceConfiguration();
+            configuration = new ServiceConfiguration { PruneAuditLogs = false };
             loadError = ex.Message;
             try
             {
@@ -293,7 +293,7 @@ internal sealed class AdminHandler : IHttpHandler
         }
         catch (ConfigurationErrorsException)
         {
-            configuration = new ServiceConfiguration();
+            configuration = new ServiceConfiguration { PruneAuditLogs = false };
             try
             {
                 generation = ServiceRuntime.Configuration.GetGeneration();

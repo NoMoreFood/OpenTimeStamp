@@ -596,7 +596,8 @@ internal sealed class TimestampHandler(TimestampProtocol protocol) : HttpTaskAsy
     {
         try
         {
-            var effective = configuration ?? new ServiceConfiguration();
+            // A settings read failure leaves the retention policy unknown.
+            var effective = configuration ?? new ServiceConfiguration { PruneAuditLogs = false };
             WriteAudit(effective, identity, context, correlationId, stopwatch,
                 result, detail, null, null, null, null, null);
         }

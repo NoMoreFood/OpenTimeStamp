@@ -270,6 +270,26 @@ public sealed class HandlerTests
         AssertEx.Equal(0, TestFixtures.ExtractRfc3161Status(failOpen.Body));
     }
 
+    [TestMethod(DisplayName = "Unreadable settings do not authorize pruning audit or diagnostic history")]
+    public void ConfigurationFailurePreservesLogs()
+    {
+        using var host = new HandlerTestHost();
+        var logs = Directory.CreateDirectory(Path.Combine(host.DataDirectory, "Logs"));
+        var audit = Path.Combine(logs.FullName, "timestamp-20000101.jsonl");
+        var diagnostic = Path.Combine(host.DataDirectory, "Diagnostics", "timestamp-20000101.jsonl");
+        File.WriteAllText(audit, "{}" + Environment.NewLine);
+        File.WriteAllText(diagnostic, "{}" + Environment.NewLine);
+        File.WriteAllText(ServiceRuntime.Configuration.Path, "<incomplete");
+
+        // Restart with a broken settings file so neither logger has a known retention policy.
+        ServiceRuntime.Restart(host.DataDirectory, ServiceRuntime.Settings, null);
+        var response = Timestamp(Rfc3161Post([0x30]), TimestampProtocol.Rfc3161);
+        AssertEx.Equal(503, response.StatusCode);
+        AssertEx.True(File.Exists(audit), "Writing the request error must preserve older audit records.");
+        AssertEx.True(File.Exists(diagnostic), "Logging the startup error must preserve older diagnostics.");
+        AssertEx.True(host.AuditLines().Any(line => line.Contains("\"result\":\"error\"")));
+    }
+
     [TestMethod(DisplayName = "Timestamp endpoint bounds the request body")]
     [DataRow(false)]
     [DataRow(true)]
