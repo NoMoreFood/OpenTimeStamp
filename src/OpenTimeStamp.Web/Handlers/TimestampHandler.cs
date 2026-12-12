@@ -187,7 +187,11 @@ internal sealed class TimestampHandler(TimestampProtocol protocol) : HttpTaskAsy
             snapshot = ServiceRuntime.LoadSnapshot();
             configuration = snapshot.Configuration;
             requestCancellation.Token.ThrowIfCancellationRequested();
-            identity = HttpSupport.GetRequestIdentity(context.Request);
+
+            // IIS can supply a worker logon token even when the caller is anonymous.
+            identity = configuration.RequiresWindowsAuthentication
+                ? HttpSupport.GetRequestIdentity(context.Request)
+                : new RequestIdentity();
             if (configuration.RequiresWindowsAuthentication && !identity.IsAuthenticated)
             {
                 if (!TryEnterProcessing(context, admissions)) return;

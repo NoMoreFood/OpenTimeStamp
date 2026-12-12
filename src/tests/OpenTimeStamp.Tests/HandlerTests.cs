@@ -147,6 +147,10 @@ public sealed class HandlerTests
             TestFixtures.Sha256Oid, digest, certificateRequested: true, signedNonce: nonce), automatic);
         request.ContentType = contentType;
 
+        // An IIS logon token in anonymous mode does not identify the caller.
+        using var identity = WindowsIdentity.GetCurrent();
+        request.Identity = identity;
+
         var response = Timestamp(request, protocol);
         AssertEx.Equal(200, response.StatusCode);
         AssertEx.Equal("application/timestamp-reply", response.ContentType);
@@ -159,6 +163,8 @@ public sealed class HandlerTests
         AssertEx.Contains("\"result\":\"granted\"", audit);
         AssertEx.Contains("\"protocol\":\"rfc3161\"", audit);
         AssertEx.Contains("\"username\":\"anonymous\"", audit);
+        AssertEx.Contains("\"userSid\":null", audit);
+        AssertEx.Contains("\"authenticationType\":null", audit);
         AssertEx.Contains("\"remoteAddress\":\"203.0.113.7\"", audit);
         AssertEx.Contains("\"correlationId\":\"" + response.Headers["X-Correlation-ID"] + "\"", audit);
         AssertEx.Contains("\"messageImprint\":\"" + TestFixtures.Hex(digest).ToLowerInvariant() + "\"", audit);
