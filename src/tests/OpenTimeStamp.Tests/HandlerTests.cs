@@ -583,12 +583,16 @@ public sealed class HandlerTests
         host.Configure(configuration => configuration.AdminAllowedWindowsGroups = [AuthenticatedUsersSid]);
         var page = Admin(AdminGet());
 
-        // Another administrator saves after this page was loaded.
-        host.Configure(configuration => configuration.LogRetentionDays = 30);
-        var current = ServiceRuntime.Configuration.GetGeneration();
+        // A different worker saves after this page was loaded, without updating this worker's cache.
+        var otherStore = new ConfigurationStore(ServiceRuntime.Configuration.Path);
+        var changed = otherStore.Load(out var generation);
+        changed.LogRetentionDays = 30;
+        var current = otherStore.Save(changed, generation);
         var stale = Admin(AdminPost(page, form => form["logRetentionDays"] = "90"));
         AssertEx.Equal(409, stale.StatusCode);
         AssertEx.Contains("Another administrator saved changes", stale.Text);
+        AssertEx.Contains("name=\"generation\" value=\"" + current + "\"", stale.Text);
+        AssertEx.True(Regex.IsMatch(stale.Text, "name=\"logRetentionDays\"[^>]* value=\"30\""));
         AssertEx.Equal(current, ServiceRuntime.Configuration.GetGeneration());
 
         var lockout = Admin(AdminPost(Admin(AdminGet()), form => form["adminGroups"] = UnrelatedGroupSid));

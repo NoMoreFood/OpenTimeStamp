@@ -268,24 +268,27 @@ internal static class ServiceRuntime
 
     public static ServiceConfiguration LoadConfiguration(out string generation)
     {
-        var snapshot = LoadSnapshot();
+        // Administrative forms must reflect other writers' changes immediately, including after a conflict.
+        var snapshot = LoadSnapshot(checkGeneration: true);
         generation = snapshot.Generation;
         return snapshot.Configuration;
     }
 
-    internal static ServiceRuntimeSnapshot LoadSnapshot()
+    internal static ServiceRuntimeSnapshot LoadSnapshot(bool checkGeneration = false)
     {
         EnsureInitialized();
         var now = Stopwatch.GetTimestamp();
         var cached = Volatile.Read(ref cachedConfiguration);
-        if (cached is not null && IsBefore(now, Interlocked.Read(ref nextConfigurationRefreshTimestamp)))
+        if (!checkGeneration && cached is not null &&
+            IsBefore(now, Interlocked.Read(ref nextConfigurationRefreshTimestamp)))
             return CreateSnapshot(cached);
 
         lock (ConfigurationGate)
         {
             now = Stopwatch.GetTimestamp();
             cached = cachedConfiguration;
-            if (cached is not null && IsBefore(now, nextConfigurationRefreshTimestamp)) return CreateSnapshot(cached);
+            if (!checkGeneration && cached is not null && IsBefore(now, nextConfigurationRefreshTimestamp))
+                return CreateSnapshot(cached);
 
             if (cached is not null)
             {

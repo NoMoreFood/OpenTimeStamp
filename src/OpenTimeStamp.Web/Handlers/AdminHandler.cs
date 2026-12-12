@@ -135,7 +135,7 @@ internal sealed class AdminHandler : IHttpHandler
 
         if (string.Equals(context.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
         {
-            var notice = context.Request.QueryString["saved"] == "1" ? "Settings saved." : loadError;
+            var notice = loadError ?? (context.Request.QueryString["saved"] == "1" ? "Settings saved." : null);
             Render(context, configuration, generation, notice, loadError is null ? null : "error");
             return;
         }
@@ -250,6 +250,7 @@ internal sealed class AdminHandler : IHttpHandler
                     context.Response.StatusCode = 409;
                     submittedForm = null;
                     ReloadForConflict(out configuration, out generation);
+                    if (!IsAuthorized(configuration, context, identity)) return;
                     Render(context, configuration, generation, ex.Message, "error");
                     return;
                 }
