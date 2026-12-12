@@ -1166,12 +1166,30 @@ catch {
     Invoke-Test 'Legacy gitkeep-only App_Data bootstraps as empty' {
         $data = Join-Path $testRoot 'gitkeep-only'
         New-Item -ItemType Directory -Path $data -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $data '.gitkeep'), '')
-        Assert-Equal 'Empty' (Get-OpenTimeStampDataDirectoryClassification -Path $data).Kind `
-            'A gitkeep-only legacy directory was not treated as empty scaffolding.'
+        $placeholder = Join-Path $data '.gitkeep'
+        foreach ($content in @('', "`r`n", "`n")) {
+            [IO.File]::WriteAllText($placeholder, $content)
+            Assert-Equal 'Empty' (Get-OpenTimeStampDataDirectoryClassification -Path $data).Kind `
+                'A gitkeep-only legacy directory was not treated as empty scaffolding.'
+        }
         Initialize-OpenTimeStampDataDirectory -Path $data | Out-Null
-        Assert-Equal 'Marked' (Get-OpenTimeStampDataDirectoryClassification -Path $data).Kind `
-            'Gitkeep-only App_Data did not receive a marker.'
+        $classification = Get-OpenTimeStampDataDirectoryClassification -Path $data
+        Assert-Equal 'Marked' $classification.Kind 'Gitkeep-only App_Data did not receive a marker.'
+        Assert-True (Test-OpenTimeStampDataDirectoryUninitializedScaffolding -Classification $classification) `
+            'The placeholder blocked a retry after interruption during initial setup.'
+    }
+
+    Invoke-Test 'A gitkeep file containing data prevents bootstrap and legacy adoption' {
+        $data = Join-Path $testRoot 'gitkeep-content'
+        New-Item -ItemType Directory -Path $data | Out-Null
+        [IO.File]::WriteAllText((Join-Path $data '.gitkeep'), 'x')
+        Assert-Throws { Initialize-OpenTimeStampDataDirectory -Path $data } `
+            'Setup claimed a data directory with a nonempty placeholder.'
+        [IO.File]::WriteAllText((Join-Path $data 'issuance.state'), 'OTS1' + ('0' * 24))
+        Assert-Throws { Initialize-OpenTimeStampDataDirectory -Path $data -AdoptExisting } `
+            'Legacy adoption ignored unexpected placeholder content.'
+        Assert-Equal 'Unrecognized' (Get-OpenTimeStampDataDirectoryClassification -Path $data).Kind `
+            'Rejected data directory was marked.'
     }
 
     Invoke-Test 'Persistent coordination locks are recoverable scaffolding, not state evidence' {

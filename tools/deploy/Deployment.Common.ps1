@@ -1343,13 +1343,26 @@ function Test-OpenTimeStampLegacyStateFile {
     }
 
     try {
-        $bytes = [System.IO.File]::ReadAllBytes($Path)
-        return $bytes.Length -eq 28 -and $bytes[0] -eq 0x4f -and $bytes[1] -eq 0x54 -and
-            $bytes[2] -eq 0x53 -and $bytes[3] -eq 0x31
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            return $stream.Length -eq 28 -and $stream.ReadByte() -eq 0x4f -and $stream.ReadByte() -eq 0x54 -and
+                $stream.ReadByte() -eq 0x53 -and $stream.ReadByte() -eq 0x31
+        }
+        finally { $stream.Dispose() }
     }
     catch {
         return $false
     }
+}
+
+function Test-OpenTimeStampDataPlaceholder {
+    param($Item)
+
+    # A checkout may store the empty App_Data placeholder with one LF or CRLF.
+    if ($Item.Name -ne '.gitkeep' -or $Item.PSIsContainer -or $Item.Length -gt 2) { return $false }
+    if ($Item.Length -eq 0) { return $true }
+    $content = [IO.File]::ReadAllText($Item.FullName)
+    return $content.Equals("`n") -or $content.Equals("`r`n")
 }
 
 function Test-OpenTimeStampDataDirectoryCoordinationScaffolding {
@@ -1374,10 +1387,7 @@ function Test-OpenTimeStampDataDirectoryCoordinationScaffolding {
             }
             return $false
         }
-        if ($item.Name -eq '.gitkeep') {
-            if ($item.PSIsContainer -or [long]$item.Length -ne 0) { return $false }
-            continue
-        }
+        if (Test-OpenTimeStampDataPlaceholder -Item $item) { continue }
         if ($item.Name -in @('tsa.config.lock', 'issuance.state.lock')) {
             if ($item.PSIsContainer -or [long]$item.Length -ne 0) { return $false }
             $coordinationArtifactCount++
@@ -1438,11 +1448,10 @@ function Get-OpenTimeStampDataDirectoryClassification {
         return [PSCustomObject]@{ Kind = 'Marked'; Path = $root; Marker = $marker }
     }
 
-    $items = @(Get-ChildItem -LiteralPath $root -Force)
+    $items = @(Get-ChildItem -LiteralPath $root -Force | Where-Object {
+        -not (Test-OpenTimeStampDataPlaceholder -Item $_)
+    })
     if ($items.Count -eq 0) {
-        return [PSCustomObject]@{ Kind = 'Empty'; Path = $root; Marker = $null }
-    }
-    if ($items.Count -eq 1 -and $items[0].Name -eq '.gitkeep' -and -not $items[0].PSIsContainer) {
         return [PSCustomObject]@{ Kind = 'Empty'; Path = $root; Marker = $null }
     }
 
@@ -1452,7 +1461,7 @@ function Get-OpenTimeStampDataDirectoryClassification {
         return [PSCustomObject]@{ Kind = 'Empty'; Path = $root; Marker = $null }
     }
 
-    $allowedNames = @('.gitkeep', 'tsa.config', 'tsa.config.bak', 'tsa.config.lock',
+    $allowedNames = @('tsa.config', 'tsa.config.bak', 'tsa.config.lock',
         'issuance.state', 'issuance.state.bak', 'issuance.state.lock', 'Logs')
     $unexpected = @($items | Where-Object { $allowedNames -notcontains $_.Name })
     $shapeValid = @($items | Where-Object {
