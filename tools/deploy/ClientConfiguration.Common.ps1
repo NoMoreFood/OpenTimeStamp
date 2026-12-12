@@ -169,7 +169,7 @@ function Set-ClientRegistryValues {
             }
             else { $null }
             $kind = if ($existed) { $key.GetValueKind($entry.Name) } else { $null }
-            if ($existed -and $before -eq $entry.Value -and [string]$kind -eq $entry.Kind) { continue }
+            if ($existed -and [string]$kind -eq $entry.Kind -and $before -ceq $entry.Value) { continue }
             $journal.Add([PSCustomObject]@{
                 Entry = $entry; Existed = [bool]$existed; Before = $before; Kind = $kind
             })
@@ -182,8 +182,8 @@ function Set-ClientRegistryValues {
             New-ItemProperty -LiteralPath $entry.Path -Name $entry.Name -Value $entry.Value `
                 -PropertyType $entry.Kind -Force | Out-Null
             $verified = Get-Item -LiteralPath $entry.Path
-            if ($verified.GetValue($entry.Name) -ne $entry.Value -or
-                [string]$verified.GetValueKind($entry.Name) -ne $entry.Kind) {
+            if ([string]$verified.GetValueKind($entry.Name) -ne $entry.Kind -or
+                $verified.GetValue($entry.Name) -cne $entry.Value) {
                 throw "Could not verify '$($entry.Path)\$($entry.Name)'."
             }
         }
@@ -203,8 +203,8 @@ function Set-ClientRegistryValues {
                 else { $null }
                 $kind = if ($exists) { $key.GetValueKind($record.Entry.Name) } else { $null }
                 if ($exists -eq $record.Existed -and
-                    (-not $exists -or ($current -eq $record.Before -and $kind -eq $record.Kind))) { continue }
-                if (-not $exists -or $current -ne $record.Entry.Value -or [string]$kind -ne $record.Entry.Kind) {
+                    (-not $exists -or ($kind -eq $record.Kind -and $current -ceq $record.Before))) { continue }
+                if (-not $exists -or [string]$kind -ne $record.Entry.Kind -or $current -cne $record.Entry.Value) {
                     throw "'$($record.Entry.Path)\$($record.Entry.Name)' changed after setup wrote it."
                 }
                 if ($record.Existed) {
@@ -243,12 +243,12 @@ function Set-ClientSettingsFile {
 
     $Path = [IO.Path]::GetFullPath($Path)
     $exists = [IO.File]::Exists($Path)
-    $current = if ($exists) { [IO.File]::ReadAllBytes($Path) } else { $null }
+    if ($exists) { $current = [IO.File]::ReadAllBytes($Path) }
     if ($exists -ne ($null -ne $OriginalBytes) -or
-        ($exists -and [Convert]::ToBase64String($current) -ne [Convert]::ToBase64String($OriginalBytes))) {
+        ($exists -and -not [Linq.Enumerable]::SequenceEqual($current, $OriginalBytes))) {
         throw "'$Path' changed during setup. Close the application and retry."
     }
-    if ($exists -and [Convert]::ToBase64String($current) -eq [Convert]::ToBase64String($Bytes)) { return $null }
+    if ($exists -and [Linq.Enumerable]::SequenceEqual($current, $Bytes)) { return $null }
 
     $directory = [IO.Path]::GetDirectoryName($Path)
     [IO.Directory]::CreateDirectory($directory) | Out-Null

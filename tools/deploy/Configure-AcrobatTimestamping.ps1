@@ -125,7 +125,7 @@ function Test-RegistryValueEqual {
         }
         return $true
     }
-    return $Left -eq $Right
+    return $Left -ceq $Right
 }
 
 function Add-MissingRegistryPaths {

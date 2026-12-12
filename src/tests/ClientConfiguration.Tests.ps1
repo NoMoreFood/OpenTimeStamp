@@ -263,6 +263,8 @@ try {
         $path = Join-Path $registryRoot 'Software\Microsoft\Office\16.0\Common\Signatures'
         New-Item -Path $path -Force | Out-Null
         New-ItemProperty -LiteralPath $path -Name Unrelated -Value preserve -PropertyType String | Out-Null
+        New-ItemProperty -LiteralPath $path -Name TSALocation -Value $rfcUrl.ToLowerInvariant() `
+            -PropertyType String -Force | Out-Null
         & $officeScript -Rfc3161Url $rfcUrl -AuthenticodeUrl $legacyUrl -RegistryRoot $registryRoot | Out-Null
         $office = Get-Item -LiteralPath $path
         Assert-True ($office.GetValue('TSALocation') -ceq $rfcUrl -and $office.GetValue('XAdESLevel') -eq 2 -and
@@ -282,7 +284,7 @@ try {
     Invoke-Test 'An Office policy conflict prevents the entire Office/VBA operation' {
         $policy = Join-Path $registryRoot 'Software\Policies\Microsoft\Office\16.0\Common\Signatures'
         New-Item -Path $policy -Force | Out-Null
-        New-ItemProperty -LiteralPath $policy -Name TSALocation -Value 'https://other.example.test/tsa' `
+        New-ItemProperty -LiteralPath $policy -Name TSALocation -Value $rfcUrl.ToLowerInvariant() `
             -PropertyType String | Out-Null
         Assert-Throws {
             & $officeScript -Rfc3161Url $rfcUrl -AuthenticodeUrl ($legacyUrl.Replace('tsa.', 'changed.')) `
@@ -322,7 +324,7 @@ try {
 
             if ($Name -eq 'Failure') {
                 Microsoft.PowerShell.Management\New-ItemProperty -LiteralPath $LiteralPath -Name Concurrent `
-                    -Value 'other writer' -PropertyType String -Force | Out-Null
+                    -Value 'AFTER' -PropertyType String -Force | Out-Null
                 throw 'Simulated registry write failure.'
             }
             Microsoft.PowerShell.Management\New-ItemProperty @PSBoundParameters
@@ -337,7 +339,7 @@ try {
         }
         finally { Remove-Item Function:\New-ItemProperty }
         $key = Get-Item -LiteralPath $path
-        Assert-True ($key.GetValue('Concurrent') -ceq 'other writer') 'Rollback overwrote a concurrent change.'
+        Assert-True ($key.GetValue('Concurrent') -ceq 'AFTER') 'Rollback overwrote a concurrent change.'
         Assert-True ($key.GetValue('Uncontested') -ceq 'before') 'Rollback abandoned an uncontested setting.'
         Assert-True ($key.GetValueNames() -notcontains 'Failure') 'Rollback left the failed setting.'
     }
@@ -446,6 +448,17 @@ try {
             Set-ClientSettingsFile -Path $path -Bytes ([Text.Encoding]::UTF8.GetBytes('setup')) -OriginalBytes $before
         }
         Assert-True ([IO.File]::ReadAllText($path) -ceq 'other writer') 'Setup overwrote concurrent changes.'
+
+        # These two JSON files have Base64 encodings that differ only in case.
+        $original = [Text.Encoding]::UTF8.GetBytes('{"v":"abc"}')
+        $edited = [Text.Encoding]::UTF8.GetBytes('{"v":"abI"}')
+        [IO.File]::WriteAllBytes($path, $edited)
+        Assert-Throws {
+            Set-ClientSettingsFile -Path $path -Bytes ([Text.Encoding]::UTF8.GetBytes('setup')) -OriginalBytes $original
+        }
+        $backup = Set-ClientSettingsFile -Path $path -Bytes $original -OriginalBytes $edited
+        Assert-True ([IO.File]::ReadAllText($backup) -ceq '{"v":"abI"}') 'Setup missed a distinct file revision.'
+        Assert-True ([IO.File]::ReadAllText($path) -ceq '{"v":"abc"}') 'Setup skipped the requested revision.'
     }
 
     Invoke-Test 'InstallShield changes only recognized timestamp fields and backs up its settings' {

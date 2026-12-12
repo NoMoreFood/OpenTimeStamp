@@ -54,8 +54,8 @@ if ($SigningType -in @('Documents', 'Both')) {
         $policy = Get-Item -LiteralPath $policyPath -ErrorAction SilentlyContinue
         foreach ($setting in $settings) {
             if ($policy -and $policy.GetValueNames() -contains $setting.Name -and
-                ($policy.GetValue($setting.Name) -ne $setting.Value -or
-                    [string]$policy.GetValueKind($setting.Name) -ne $setting.Kind)) {
+                ([string]$policy.GetValueKind($setting.Name) -ne $setting.Kind -or
+                    $policy.GetValue($setting.Name) -cne $setting.Value)) {
                 throw "Office policy '$policyPath\$($setting.Name)' conflicts with setup. Update the Office policy."
             }
             $values += [PSCustomObject]@{
