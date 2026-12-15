@@ -372,7 +372,7 @@ public sealed class CertificateRepository : IDisposable
                      false,
                      configuration.SigningDigestAlgorithm,
                      configuration.AuthenticodeEnabled,
-                     trustValidationTimeUtc.Value.ToUniversalTime(),
+                     trustValidationTimeUtc.Value,
                      out reason) ||
                  !ValidateCertificateTrust(
                      certificate,
@@ -534,44 +534,16 @@ public sealed class CertificateRepository : IDisposable
         string signingDigestAlgorithm,
         DateTime signingTimeUtc,
         bool authenticodeEnabled,
-        [NotNullWhen(false)] out string? reason)
-    {
-        if (certificate is null)
-        {
-            reason = NoCertificateSupplied;
-            return false;
-        }
-
-        return IsEligible(
-            certificate,
-            true,
-            signingDigestAlgorithm,
-            authenticodeEnabled,
-            signingTimeUtc.ToUniversalTime(),
-            out reason);
-    }
+        [NotNullWhen(false)] out string? reason) =>
+        IsEligible(certificate, true, signingDigestAlgorithm, authenticodeEnabled, signingTimeUtc, out reason);
 
     internal static bool ValidateCertificateProfile(
         X509Certificate2? certificate,
         string signingDigestAlgorithm,
         DateTime signingTimeUtc,
         bool authenticodeEnabled,
-        [NotNullWhen(false)] out string? reason)
-    {
-        if (certificate is null)
-        {
-            reason = NoCertificateSupplied;
-            return false;
-        }
-
-        return IsEligible(
-            certificate,
-            false,
-            signingDigestAlgorithm,
-            authenticodeEnabled,
-            signingTimeUtc.ToUniversalTime(),
-            out reason);
-    }
+        [NotNullWhen(false)] out string? reason) =>
+        IsEligible(certificate, false, signingDigestAlgorithm, authenticodeEnabled, signingTimeUtc, out reason);
 
     internal static bool ValidateCertificateTrust(
         X509Certificate2? certificate,
@@ -629,7 +601,7 @@ public sealed class CertificateRepository : IDisposable
     }
 
     private static bool IsEligible(
-        X509Certificate2 certificate,
+        X509Certificate2? certificate,
         bool testPrivateKey,
         string signingDigestAlgorithm,
         bool authenticodeEnabled,
@@ -638,12 +610,19 @@ public sealed class CertificateRepository : IDisposable
     {
         // Enforce certificate lifetime at the intended signing instant and access to an
         // associated private key. X509Certificate2 exposes lifetime values in local time.
+        if (certificate is null)
+        {
+            reason = NoCertificateSupplied;
+            return false;
+        }
+
         if (!certificate.HasPrivateKey)
         {
             reason = "The certificate has no private key.";
             return false;
         }
 
+        signingTimeUtc = signingTimeUtc.ToUniversalTime();
         if (signingTimeUtc < certificate.NotBefore.ToUniversalTime() ||
             signingTimeUtc > certificate.NotAfter.ToUniversalTime())
         {
