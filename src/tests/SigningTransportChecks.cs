@@ -5,7 +5,6 @@ namespace OpenTimeStamp.Clients
     using System.IO;
     using System.Net;
     using System.Net.Sockets;
-    using System.Reflection;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -53,13 +52,11 @@ namespace OpenTimeStamp.Clients
                 });
                 try
                 {
-                    using (var transport = new TimestampTransport("https://127.0.0.1/timestamp/rfc3161"))
+                    var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                    var upstream = "http://127.0.0.1:" + port + "/timestamp/rfc3161";
+                    using (var transport = new TimestampTransport(upstream, true))
                     using (var client = new TcpClient())
                     {
-                        // Substitute only the loopback test peer; production construction still requires HTTPS.
-                        typeof(TimestampTransport).GetField("upstream", BindingFlags.NonPublic | BindingFlags.Instance)
-                            .SetValue(transport, new Uri("http://127.0.0.1:" +
-                                ((IPEndPoint)listener.LocalEndpoint).Port + "/timestamp/rfc3161"));
                         var endpoint = new Uri(transport.Url);
                         client.Connect(endpoint.Host, endpoint.Port);
                         client.ReceiveTimeout = 35000;

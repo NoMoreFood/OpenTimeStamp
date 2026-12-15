@@ -42,13 +42,19 @@ $namespace = $document.DocumentElement.NamespaceURI
 $nodes = @($document.DocumentElement.SelectNodes(
     "./*[local-name()='PropertyGroup']/*[local-name()='ManifestTimestampUrl']"))
 $changed = $false
-if (-not $nodes.Count)
+# Cover platforms with no applicable property while keeping existing conditions intact.
+$fallback = "'`$(ManifestTimestampUrl)' == ''"
+$hasDefault = $nodes | Where-Object {
+    -not $_.ParentNode.GetAttribute('Condition') -and $_.GetAttribute('Condition') -in '', $fallback
+}
+if (-not $hasDefault)
 {
     $group = $document.CreateElement('PropertyGroup', $namespace)
     $node = $document.CreateElement('ManifestTimestampUrl', $namespace)
+    if ($nodes.Count) { $node.SetAttribute('Condition', $fallback) }
     $group.AppendChild($node) | Out-Null
     $document.DocumentElement.AppendChild($group) | Out-Null
-    $nodes = @($node)
+    $nodes += $node
 }
 foreach ($node in $nodes)
 {

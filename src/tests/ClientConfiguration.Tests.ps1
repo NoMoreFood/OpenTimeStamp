@@ -80,7 +80,7 @@ try {
                     -ServerUrl "${scheme}://tsa.example.test/OpenTimeStamp" -AllowInsecureHttp:($scheme -eq 'http')
                 [xml]$configured = [IO.File]::ReadAllText($path)
                 $urls = @($configured.SelectNodes("//*[local-name()='ManifestTimestampUrl']"))
-                Assert-True ($urls.Count -eq 2 -and @($urls | Where-Object {
+                Assert-True ($urls.Count -eq 3 -and @($urls | Where-Object {
                     $_.InnerText -cne "${scheme}://tsa.example.test/OpenTimeStamp/timestamp/rfc3161"
                 }).Count -eq 0) 'A platform configuration missed the timestamp URL.'
                 Assert-True ($configured.SelectSingleNode("//*[local-name()='SignAssembly']").InnerText -ceq 'true' `
@@ -92,6 +92,31 @@ try {
                     -ServerUrl "${scheme}://tsa.example.test/OpenTimeStamp" -AllowInsecureHttp:($scheme -eq 'http')
                 Assert-True ($null -eq $repeated.BackupPath) 'Repeated setup rewrote an unchanged project.'
             }
+        }
+    }
+
+    Invoke-Test 'ClickOnce covers a missing platform and rejects publishes that never request a timestamp' {
+        . (Join-Path $repositoryRoot 'tools\build\Build.Common.ps1')
+        $msbuild = Resolve-OpenTimeStampMSBuild
+        $path = Join-Path $testRoot 'ClickOnce.csproj'
+        $xml = '<Project><PropertyGroup Condition="''$(Platform)'' == ''x86''">' +
+            '<ManifestTimestampUrl>old</ManifestTimestampUrl></PropertyGroup><Target Name="Publish"/></Project>'
+        [IO.File]::WriteAllText($path, $xml)
+        & (Join-Path $deployPath 'Configure-VisualStudioTimestamping.ps1') -ProjectPath $path `
+            -ServerUrl 'https://tsa.example.test/OpenTimeStamp' | Out-Null
+        foreach ($platform in 'x86', 'x64') {
+            $value = & $msbuild $path /nologo "/p:Platform=$platform" /getProperty:ManifestTimestampUrl
+            Assert-True ($LASTEXITCODE -eq 0 -and $value -ceq $rfcUrl) "No ClickOnce timestamp URL for $platform."
+        }
+
+        foreach ($url in 'http://localhost', 'https://localhost') {
+            $failure = $null
+            try {
+                & (Join-Path $deployPath 'Invoke-TimestampSigning.ps1') -LiteralPath $path -MSBuildPath $msbuild `
+                    -ServerUrl $url -AllowInsecureHttp | Out-Null
+            }
+            catch { $failure = $_.Exception.Message }
+            Assert-True ($failure -like '*did not receive a timestamp reply*') "Unexpected publish result for $url."
         }
     }
 

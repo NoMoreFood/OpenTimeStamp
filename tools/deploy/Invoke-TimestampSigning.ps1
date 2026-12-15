@@ -7,9 +7,10 @@ Signs and verifies a file or publishes a ClickOnce project using OpenTimeStamp.
 File signing stages the signature before replacing the input. For ClickOnce,
 supply MSBuildPath and the project as LiteralPath. MSBuild uses the project's
 signing settings and accepts additional publish options in MSBuildArguments.
-HTTPS uses a temporary loopback transport for HTTP-only native signers.
-The upstream connection verifies the server's TLS certificate and never follows
-redirects. Certificate stores and application security settings are not changed.
+ClickOnce and HTTPS signing use a temporary loopback transport. A successful
+publish requires a timestamp exchange. Verify the published manifests separately.
+The transport validates HTTPS certificates and never follows redirects.
+Certificate stores and application security settings are not changed.
 #>
 
 [CmdletBinding(DefaultParameterSetName = 'File', SupportsShouldProcess = $true)]
@@ -110,12 +111,13 @@ namespace OpenTimeStamp.Clients
         private int disposed;
         public string Url { get; private set; }
         public string Error { get; private set; }
-        public volatile bool ReturnedTimestamp;
+        public volatile bool ReceivedReply;
 
-        public TimestampTransport(string url)
+        public TimestampTransport(string url, bool allowInsecureHttp = false)
         {
             upstream = new Uri(url, UriKind.Absolute);
-            if (upstream.Scheme != "https") throw new ArgumentException("An HTTPS upstream is required.");
+            if (upstream.Scheme != "https" && !(allowInsecureHttp && upstream.Scheme == "http"))
+                throw new ArgumentException("An HTTPS upstream is required unless HTTP is explicitly allowed.");
             path = "/" + Guid.NewGuid().ToString("N");
             listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -247,8 +249,14 @@ namespace OpenTimeStamp.Clients
                                     throw new IOException("The timestamp response is too large.");
                                 result.Write(buffer, 0, read);
                             }
-                            Reply(stream, 200, response.Content.Headers.ContentType.ToString(), result.ToArray());
-                            ReturnedTimestamp = true;
+                            var type = response.Content.Headers.ContentType;
+                            var comparer = StringComparer.OrdinalIgnoreCase;
+                            if (result.Length == 0 || type == null ||
+                                !(comparer.Equals(type.MediaType, "application/timestamp-reply") ||
+                                  comparer.Equals(type.MediaType, "application/octet-stream")))
+                                throw new IOException("The server did not send a timestamp reply.");
+                            Reply(stream, 200, type.ToString(), result.ToArray());
+                            ReceivedReply = true;
                         }
                     }
                 }
@@ -278,8 +286,8 @@ namespace OpenTimeStamp.Clients
 
 $stage = $backup = $transport = $null
 try {
-    if (([uri]$timestampUrl).Scheme -eq 'https') {
-        $transport = New-Object OpenTimeStamp.Clients.TimestampTransport $timestampUrl
+    if ($publish -or ([uri]$timestampUrl).Scheme -eq 'https') {
+        $transport = [OpenTimeStamp.Clients.TimestampTransport]::new($timestampUrl, $AllowInsecureHttp.IsPresent)
         $nativeTimestampUrl = $transport.Url
     }
     else { $nativeTimestampUrl = $timestampUrl }
@@ -288,10 +296,15 @@ try {
         $timestampProperty = "/p:ManifestTimestampUrl=$nativeTimestampUrl"
         & $builder.FullName $file.FullName /target:Publish @MSBuildArguments $timestampProperty
         if ($LASTEXITCODE -ne 0) { throw "ClickOnce publish failed with MSBuild exit code $LASTEXITCODE." }
-        if ($transport -and -not $transport.ReturnedTimestamp) {
-            throw 'MSBuild did not request a timestamp. Check ClickOnce manifest signing and the publish profile.'
+        if (-not $transport.ReceivedReply) {
+            throw 'MSBuild did not receive a timestamp reply. Check ClickOnce manifest signing and the publish profile.'
         }
-        return
+        return [pscustomobject]@{
+            ProjectPath = $file.FullName
+            Status = 'Published'
+            TimestampUrl = $timestampUrl
+            TimestampVerified = $false
+        }
     }
 
     $stage = Join-Path $file.DirectoryName ('.opentimestamp-' + [guid]::NewGuid().ToString('N') + '-' + $file.Name)
@@ -355,7 +368,7 @@ catch {
         throw "$($_.Exception.Message) The displaced input is preserved at '$backup'."
     }
     if ($transport -and $transport.Error -and -not [IO.File]::Exists($backup)) {
-        throw "HTTPS timestamp retrieval failed: $($transport.Error)"
+        throw "Timestamp retrieval failed: $($transport.Error)"
     }
     throw
 }
