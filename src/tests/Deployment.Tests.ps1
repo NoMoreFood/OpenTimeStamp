@@ -1852,9 +1852,6 @@ catch {
             'Installer lock is acquired after mutable preflight observations begin.'
         Assert-True ($installer -match "-Scope 'OpenTimeStamp-MachineDeployment'") `
             'Installer lock is not one machine-global deployment mutex.'
-        Assert-True ($installer -match
-            '\$issuanceMigrationCommitted = -not \$issuanceStateWasCurrentFormat -and\s+\(Test-IssuanceStateUsesCurrentFormat ') `
-            'Installer does not treat publication of the current state format as the migration commit boundary.'
         Assert-True ($installer -match 'Test-OpenTimeStampNewIisApplicationRollbackCandidate') `
             'Installer does not use the guarded partial-application rollback decision.'
         Assert-True ($installer -notmatch 'newApplicationAppliedSnapshot') `
@@ -2135,17 +2132,19 @@ catch {
             'A truncated state file was reported as the current format.'
     }
 
-    Invoke-Test 'Deployment resolves initializer dependencies and isolates successive releases' {
+    Invoke-Test 'Deployment isolates release initializers and blocks rollback only after a shared state migration' {
         $tokens = $null
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $repositoryRoot 'tools\deploy\Install-IisApplication.ps1'), [ref]$tokens, [ref]$parseErrors)
-        $definition = $ast.Find({
+        foreach ($definition in $ast.FindAll({
             param($node)
-            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-                $node.Name -eq 'Initialize-IssuanceStateFromRelease'
-        }, $true)
-        . ([scriptblock]::Create($definition.Extent.Text))
+            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -in 'Initialize-IssuanceStateFromRelease', 'Test-IssuanceStateUsesCurrentFormat',
+                    'Test-IssuanceStateArtifactsPresent', 'Get-IssuanceStateFileNames'
+        }, $true)) {
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
         $data = Join-Path $testRoot 'initializer-data'
         New-Item -ItemType Directory -Path $data | Out-Null
         $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -2167,7 +2166,13 @@ namespace OpenTimeStamp.Issuance {
     public sealed class IssuanceStateStore {
         private readonly string path;
         public IssuanceStateStore(string path) { this.path = path; }
-        public void Initialize() { System.IO.File.WriteAllText(path, StateDependency.Value); }
+        public void Initialize() {
+            if (System.IO.File.Exists(path + ".fail")) {
+                System.IO.File.WriteAllText(path, "OTS3");
+                throw new System.IO.IOException("Failure after state publication");
+            }
+            System.IO.File.WriteAllText(path, StateDependency.Value);
+        }
     }
 }')
             $core = Join-Path $bin 'OpenTimeStamp.Core.dll'
@@ -2176,6 +2181,27 @@ namespace OpenTimeStamp.Issuance {
             Initialize-IssuanceStateFromRelease -ReleasePath $release -EffectiveDataPath $data
             Assert-Equal $label ([IO.File]::ReadAllText((Join-Path $data 'issuance.state'))) `
                 'The initializer failed to resolve this release''s dependency or reused an earlier release.'
+        }
+
+        # Fail after the record is durable but before the installer can finish activation.
+        foreach ($case in 'fresh', 'lock', 'legacy', 'current', 'relocated') {
+            $data = (New-Item -ItemType Directory -Path (Join-Path $testRoot "migration-$case")).FullName
+            $state = Join-Path $data 'issuance.state'
+            [IO.File]::WriteAllText($state + '.fail', '')
+            if ($case -eq 'lock') { [IO.File]::WriteAllText($state + '.lock', '') }
+            if ($case -in 'legacy', 'relocated') { [IO.File]::WriteAllText($state, 'OTS2') }
+            if ($case -eq 'current') { [IO.File]::WriteAllText($state, 'OTS3') }
+            $previous = if ($case -eq 'relocated') { $testRoot } elseif ($case -ne 'fresh') { $data }
+            $committed = $false
+            $failure = $null
+            try {
+                Initialize-IssuanceStateFromRelease -ReleasePath $release -EffectiveDataPath $data `
+                    -PreviousDataPath $previous -MigrationCommitted ([ref]$committed)
+            }
+            catch { $failure = $_.Exception.Message }
+            Assert-True ($failure -like '*Failure after state publication*') "Unexpected $case failure $failure"
+            Assert-Equal 'OTS3' ([IO.File]::ReadAllText($state)) "Missing state after $case failure."
+            Assert-Equal ($case -eq 'legacy') $committed "Wrong rollback decision after $case failure."
         }
     }
 

@@ -918,8 +918,7 @@ function Set-IisApplicationSelection {
 function Test-IssuanceStateUsesCurrentFormat {
     param([string]$EffectiveDataPath)
 
-    # The current release publishes an OTS3 record, which earlier releases cannot read. Its
-    # presence is therefore the point after which the previous binaries must not be reselected.
+    # Earlier releases cannot read an OTS3 issuance record.
     $statePath = Join-Path $EffectiveDataPath 'issuance.state'
     if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) { return $false }
     try {
@@ -979,7 +978,9 @@ function Get-IssuanceStateArtifactNames {
 function Initialize-IssuanceStateFromRelease {
     param(
         [string]$ReleasePath,
-        [string]$EffectiveDataPath
+        [string]$EffectiveDataPath,
+        [string]$PreviousDataPath,
+        [ref]$MigrationCommitted
     )
 
     $assemblyPath = (Join-Path $ReleasePath 'bin\OpenTimeStamp.Core.dll').Replace("'", "''")
@@ -1003,13 +1004,24 @@ catch { [Console]::Error.WriteLine(`$_.Exception.GetBaseException().Message); ex
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardError = $true
+
+    # Only a format change in the previous release's own state prevents binary rollback.
+    $migrating = $PreviousDataPath -eq $EffectiveDataPath -and
+        (Test-IssuanceStateArtifactsPresent -EffectiveDataPath $EffectiveDataPath) -and
+        -not (Test-IssuanceStateUsesCurrentFormat -EffectiveDataPath $EffectiveDataPath)
     $process = [Diagnostics.Process]::Start($startInfo)
     try {
         $detail = $process.StandardError.ReadToEnd().Trim()
         $process.WaitForExit()
         if ($process.ExitCode -ne 0) { throw "Issuance-state initialization failed: $detail" }
     }
-    finally { $process.Dispose() }
+    finally {
+        $process.Dispose()
+        # Initialization can fail during cleanup after publishing the migrated record.
+        if ($migrating) {
+            $MigrationCommitted.Value = Test-IssuanceStateUsesCurrentFormat -EffectiveDataPath $EffectiveDataPath
+        }
+    }
 }
 
 function Get-PoolStateValue {
@@ -1830,7 +1842,6 @@ try {
     $dataInitialization = $null
     $dataDirectoryInitialization = $null
     $caughtError = $null
-    $issuanceStateWasCurrentFormat = Test-IssuanceStateUsesCurrentFormat -EffectiveDataPath $runtimeDataPath
     $issuanceMigrationCommitted = $false
     $targetPoolConfigurationChanged = $false
     $dataAclChanged = $false
@@ -2192,15 +2203,10 @@ try {
             -PhysicalPath $releasePath -ApplicationPool $AppPoolName)) {
         throw 'The target IIS application changed before issuance commit; refusing to initialize durable state.'
     }
-    try {
-        Initialize-IssuanceStateFromRelease -ReleasePath $releasePath -EffectiveDataPath $runtimeDataPath
-        Set-OpenTimeStampDataDirectoryIssuanceInitialized -Path $runtimeDataPath `
-            -ExpectedDataDirectoryId ([string]$dataInitialization.MarkerId) | Out-Null
-    }
-    finally {
-        $issuanceMigrationCommitted = -not $issuanceStateWasCurrentFormat -and
-            (Test-IssuanceStateUsesCurrentFormat -EffectiveDataPath $runtimeDataPath)
-    }
+    Initialize-IssuanceStateFromRelease -ReleasePath $releasePath -EffectiveDataPath $runtimeDataPath `
+        -PreviousDataPath $existingRuntimeDataPath -MigrationCommitted ([ref]$issuanceMigrationCommitted)
+    Set-OpenTimeStampDataDirectoryIssuanceInitialized -Path $runtimeDataPath `
+        -ExpectedDataDirectoryId ([string]$dataInitialization.MarkerId) | Out-Null
 
     # Commit the complete application lifecycle policy only after issuance state is durable.
     $activationLifecycleState = Get-IisApplicationLifecycleState -SiteName $SiteName `
