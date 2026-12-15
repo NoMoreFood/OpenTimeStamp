@@ -30,9 +30,8 @@ Set-StrictMode -Version Latest
 $certificate = Get-TestSigningCertificate -Thumbprint $CertificateThumbprint
 if ($AuthenticodeUrl.Scheme -eq 'https') {
     $repositoryRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
-    $applicationUrl = $AuthenticodeUrl.AbsoluteUri -replace '/timestamp/authenticode/?$', ''
     & (Join-Path $repositoryRoot 'tools\deploy\Invoke-TimestampSigning.ps1') -LiteralPath $artifactPath `
-        -ServerUrl $applicationUrl -CertificateThumbprint $CertificateThumbprint -Tool PowerShell | Out-Null
+        -EndpointUrl $AuthenticodeUrl -CertificateThumbprint $CertificateThumbprint -Tool PowerShell | Out-Null
 }
 else {
     $signature = Set-AuthenticodeSignature -LiteralPath $artifactPath -Certificate $certificate -HashAlgorithm SHA256 `

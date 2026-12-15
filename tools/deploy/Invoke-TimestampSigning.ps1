@@ -15,19 +15,29 @@ redirects. Certificate stores and application security settings are not changed.
 [CmdletBinding(DefaultParameterSetName = 'File', SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory = $true)][string]$LiteralPath,
-    [Parameter(Mandatory = $true)][uri]$ServerUrl,
+    [Parameter(Mandatory = $true, ParameterSetName = 'File')]
+    [Parameter(Mandatory = $true, ParameterSetName = 'ClickOnce')]
+    [uri]$ServerUrl,
+    [Parameter(ParameterSetName = 'File')][Parameter(ParameterSetName = 'ClickOnce')]
     [string]$Rfc3161Path = '/timestamp/rfc3161',
+    [Parameter(ParameterSetName = 'File')][Parameter(ParameterSetName = 'ClickOnce')]
     [string]$AuthenticodePath = '/timestamp/authenticode',
+    [Parameter(Mandatory = $true, ParameterSetName = 'Endpoint')][uri]$EndpointUrl,
     [Parameter(Mandatory = $true, ParameterSetName = 'ClickOnce')][string]$MSBuildPath,
     [Parameter(ParameterSetName = 'ClickOnce')][string[]]$MSBuildArguments = @(),
+    [Parameter(Mandatory = $true, ParameterSetName = 'Endpoint')]
     [Parameter(Mandatory = $true, ParameterSetName = 'File')]
     [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CertificateThumbprint,
+    [Parameter(ParameterSetName = 'Endpoint')]
     [Parameter(ParameterSetName = 'File')]
     [ValidateSet('CurrentUser', 'LocalMachine')][string]$CertificateStoreLocation = 'CurrentUser',
+    [Parameter(ParameterSetName = 'Endpoint')]
     [Parameter(ParameterSetName = 'File')]
     [ValidateSet('SignTool', 'PowerShell')][string]$Tool = 'SignTool',
+    [Parameter(ParameterSetName = 'Endpoint')]
     [Parameter(ParameterSetName = 'File')]
     [string]$SignToolPath,
+    [Parameter(ParameterSetName = 'Endpoint')]
     [Parameter(ParameterSetName = 'File')]
     [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$ExpectedTsaThumbprint,
     [switch]$AllowInsecureHttp
@@ -36,9 +46,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ClientConfiguration.Common.ps1')
-$endpoints = Get-ClientServerEndpoints -ServerUrl $ServerUrl -Rfc3161Path $Rfc3161Path `
-    -AuthenticodePath $AuthenticodePath -AllowInsecureHttp:$AllowInsecureHttp
-$timestampUrl = if ($Tool -eq 'PowerShell') { $endpoints.AuthenticodeUrl } else { $endpoints.Rfc3161Url }
+if ($PSCmdlet.ParameterSetName -eq 'Endpoint') {
+    $timestampUrl = Get-ClientTimestampUrl -Url $EndpointUrl -AllowInsecureHttp:$AllowInsecureHttp
+}
+else {
+    $endpoints = Get-ClientServerEndpoints -ServerUrl $ServerUrl -Rfc3161Path $Rfc3161Path `
+        -AuthenticodePath $AuthenticodePath -AllowInsecureHttp:$AllowInsecureHttp
+    $timestampUrl = if ($Tool -eq 'PowerShell') { $endpoints.AuthenticodeUrl } else { $endpoints.Rfc3161Url }
+}
 $file = Get-Item -LiteralPath $LiteralPath -ErrorAction Stop
 $publish = $PSCmdlet.ParameterSetName -eq 'ClickOnce'
 if ($publish) {

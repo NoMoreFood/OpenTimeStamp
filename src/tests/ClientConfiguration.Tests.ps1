@@ -676,9 +676,10 @@ try {
         $global:signingRaceSwap = $false
         $global:signingRacePath = Join-Path $testRoot 'signing-success.ps1'
         [IO.File]::WriteAllText($global:signingRacePath, 'original')
+        $endpoint = 'https://localhost/Custom.Name/timestamp'
         $result = & (Join-Path $deployPath 'Invoke-TimestampSigning.ps1') -LiteralPath $global:signingRacePath `
-            -ServerUrl 'http://localhost/OpenTimeStamp' -CertificateThumbprint $global:signingRaceThumbprint `
-            -Tool PowerShell -AllowInsecureHttp
+            -EndpointUrl $endpoint -CertificateThumbprint $global:signingRaceThumbprint -Tool PowerShell
+        Assert-True ($result.TimestampUrl -ceq $endpoint) 'Signing changed the supplied timestamp endpoint.'
         Assert-True ([IO.File]::ReadAllText($global:signingRacePath) -ceq 'signed original' -and
             [IO.File]::ReadAllText($result.BackupPath) -ceq 'original') 'Signing did not retain the original backup.'
     }
