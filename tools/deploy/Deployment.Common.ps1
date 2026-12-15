@@ -1166,36 +1166,28 @@ function Test-OpenTimeStampNewIisApplicationRollbackCandidate {
 
 function Write-OpenTimeStampPublishMarker {
     param(
-        [Parameter(Mandatory = $true)]
-        [string]$OutputPath
+        [Parameter(Mandatory = $true)][string]$OutputPath,
+        [string]$MarkerDirectory = $OutputPath,
+        [string]$StagingId = [Guid]::NewGuid().ToString('D'),
+        [string]$CreatedUtc = [DateTime]::UtcNow.ToString('o')
     )
 
-    $root = Get-OpenTimeStampCanonicalDirectoryPath -Path $OutputPath
-    Assert-OpenTimeStampNoReparsePoints -Root $root
-    if ((Test-Path -LiteralPath $root) -and
-        -not (Test-Path -LiteralPath $root -PathType Container)) {
-        throw "The publish staging path '$root' exists but is not a directory."
-    }
-    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
-        New-Item -ItemType Directory -Path $root -Force | Out-Null
-    }
-    Assert-OpenTimeStampNoReparsePoints -Root $root
+    # A temporary claim records the final output path before the directory is renamed.
+    Assert-OpenTimeStampNoReparsePoints -Root $MarkerDirectory
 
     $marker = [ordered]@{
         Product = 'OpenTimeStamp'
         SchemaVersion = 1
         Purpose = 'PublishStaging'
-        OutputPath = $root
-        StagingId = [Guid]::NewGuid().ToString('D')
-        CreatedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        OutputPath = Get-OpenTimeStampCanonicalDirectoryPath -Path $OutputPath
+        StagingId = $StagingId
+        CreatedUtc = $CreatedUtc
     }
-    $path = Join-Path $root $script:OpenTimeStampPublishMarkerName
-    $encoding = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText(
-        $path,
-        (($marker | ConvertTo-Json -Depth 3) + [Environment]::NewLine),
-        $encoding)
-    return $path
+    $path = Join-Path $MarkerDirectory $script:OpenTimeStampPublishMarkerName
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($marker | ConvertTo-Json -Depth 3) + [Environment]::NewLine)
+    $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $stream.Write($bytes, 0, $bytes.Length) }
+    finally { $stream.Dispose() }
 }
 
 function Assert-OpenTimeStampPublishMarker {

@@ -972,7 +972,10 @@ catch {
     Invoke-Test 'Publish ownership is bound to one canonical staging path' {
         $owned = Join-Path $testRoot 'owned-output'
         $transplanted = Join-Path $testRoot 'transplanted-output'
-        Write-OpenTimeStampPublishMarker -OutputPath $owned | Out-Null
+        New-Item -ItemType Directory -Path $owned | Out-Null
+        Write-OpenTimeStampPublishMarker -OutputPath $owned
+        Assert-Throws { Write-OpenTimeStampPublishMarker -OutputPath $owned } `
+            'A concurrent marker was overwritten.'
         Assert-Equal ([System.IO.Path]::GetFullPath($owned)) `
             (Assert-OpenTimeStampPublishOutputSafe -OutputPath $owned -RepositoryRoot $repositoryRoot) `
             'The owned staging output was rejected.'

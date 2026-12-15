@@ -158,33 +158,6 @@ function Get-PublishDirectoryIdentity {
     return '{0:X8}:{1:X8}{2:X8}' -f $information.VolumeSerialNumber, $information.FileIndexHigh, $information.FileIndexLow
 }
 
-function Write-PinnedPublishMarker {
-    param(
-        [string]$Path,
-        [string]$CanonicalOutputPath,
-        [string]$StagingId,
-        [string]$CreatedUtc
-    )
-
-    $marker = [ordered]@{
-        Product = 'OpenTimeStamp'
-        SchemaVersion = 1
-        Purpose = 'PublishStaging'
-        OutputPath = $CanonicalOutputPath
-        StagingId = $StagingId
-        CreatedUtc = $CreatedUtc
-    }
-    $encoding = New-Object System.Text.UTF8Encoding($false)
-    $stream = New-Object System.IO.FileStream(
-        $Path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-    try {
-        $writer = New-Object System.IO.StreamWriter($stream, $encoding)
-        try { $writer.Write(($marker | ConvertTo-Json -Depth 3) + [Environment]::NewLine) }
-        finally { $writer.Dispose() }
-    }
-    finally { $stream.Dispose() }
-}
-
 $usingDefaultOutput = [string]::IsNullOrWhiteSpace($OutputPath)
 if ($usingDefaultOutput) {
     $OutputPath = Join-Path $repositoryRoot 'tools\artifacts\OpenTimeStamp'
@@ -225,10 +198,7 @@ try {
             # the directory, then establish durable ownership before any delete.
             Assert-OpenTimeStampLegacyDefaultPublishOutput -OutputPath $OutputPath `
                 -RepositoryRoot $repositoryRoot | Out-Null
-            $legacyStagingId = [Guid]::NewGuid().ToString('D')
-            $legacyCreatedUtc = (Get-Date).ToUniversalTime().ToString('o')
-            Write-PinnedPublishMarker -Path $markerPath -CanonicalOutputPath $OutputPath `
-                -StagingId $legacyStagingId -CreatedUtc $legacyCreatedUtc
+            Write-OpenTimeStampPublishMarker -OutputPath $OutputPath
 
             # Historical web-publish output could contain only this empty
             # App_Data placeholder. Remove it without recursion; any concurrent
@@ -263,10 +233,7 @@ try {
         Assert-OpenTimeStampNoReparsePoints -Root $outputParent -AncestryOnly
         $claimPath = Join-Path $outputParent ('.opentimestamp-publish-claim-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $claimPath -ErrorAction Stop | Out-Null
-        $claimStagingId = [Guid]::NewGuid().ToString('D')
-        $claimCreatedUtc = (Get-Date).ToUniversalTime().ToString('o')
-        Write-PinnedPublishMarker -Path (Join-Path $claimPath $script:OpenTimeStampPublishMarkerName) `
-            -CanonicalOutputPath $OutputPath -StagingId $claimStagingId -CreatedUtc $claimCreatedUtc
+        Write-OpenTimeStampPublishMarker -OutputPath $OutputPath -MarkerDirectory $claimPath
         $claimHandle = Open-PublishDirectoryHandle -Path $claimPath -AllowDeleteShare
         $claimIdentity = Get-PublishDirectoryIdentity -Handle $claimHandle
         [System.IO.Directory]::Move($claimPath, $OutputPath)
@@ -372,7 +339,7 @@ finally {
                     }
                 }
                 else {
-                    Write-PinnedPublishMarker -Path $markerPath -CanonicalOutputPath $OutputPath `
+                    Write-OpenTimeStampPublishMarker -OutputPath $OutputPath `
                         -StagingId $expectedStagingId -CreatedUtc $expectedCreatedUtc
                     $finalMarker = Assert-OpenTimeStampPublishMarker -OutputPath $OutputPath
                     if (-not ([string]$finalMarker.StagingId).Equals(
