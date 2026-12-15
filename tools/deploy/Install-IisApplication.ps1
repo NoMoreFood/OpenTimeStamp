@@ -2647,8 +2647,7 @@ finally {
             $dataAclRollbackVerified -and $deploymentRootAclRollbackVerified -and
             $privateKeyAclRollbackVerified -and $poolSettingsRollbackVerified
         if (-not $issuanceMigrationCommitted -and $criticalRollbackVerified -and $createdTargetPool -and
-            (Get-PoolStateValue -Name $AppPoolName) -ne 'Absent' -and
-            -not (Test-Path -LiteralPath $iisApplicationPath)) {
+            (Get-PoolStateValue -Name $AppPoolName) -ne 'Absent') {
             try {
                 $expectedOwnedSettings = if ($targetPoolConfigurationChanged) { $targetPoolAppliedSettings }
                     else { $targetPoolPreMutationSettings }
@@ -2661,7 +2660,7 @@ finally {
                     throw 'The installer-created application pool changed or acquired an assignment; preserving it.'
                 }
                 Remove-WebAppPool -Name $AppPoolName
-                $installerExpectedPoolStates[$AppPoolName] = 'Absent'
+                $initialPoolStates.Remove($AppPoolName)
             }
             catch { Write-Warning "New application pool '$AppPoolName' could not be removed after rollback: $($_.Exception.Message)" }
         }
