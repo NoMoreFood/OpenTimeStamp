@@ -275,7 +275,7 @@ try {
                 Get-IisExactLocalState -AppLocation $appLocation -AdminLocation $adminLocation `
                     -AuthenticationDefinitions $allAuthenticationSections
             } else { $null }
-            LocalApplied = $null; AclsBefore = @(); AclsApplied = @(); Result = $null
+            AclsBefore = @(); AclsApplied = @(); Result = $null
             CreatedRoot = $null; CreatedRootContents = @(); RootExisted = $defaultRootExisted
             CreatedRelease = $null; CreatedReleaseContents = @()
             EndpointsBefore = if ($configuration.PSObject.Properties['Endpoints']) { $configuration.Endpoints }
@@ -308,10 +308,6 @@ try {
                 $transaction.CreatedReleaseContents = Get-MsiDirectoryContents -Path $transaction.CreatedRelease
             }
             $transaction.Applied = Get-MsiIisScope
-            if ($sitePresent) {
-                $transaction.LocalApplied = Get-IisExactLocalState -AppLocation $appLocation `
-                    -AdminLocation $adminLocation -AuthenticationDefinitions $allAuthenticationSections
-            }
             $transaction.AclsApplied = @(foreach ($snapshot in $transaction.AclsBefore) {
                 if (Test-Path -LiteralPath $snapshot.Root -PathType Container) {
                     Get-OpenTimeStampRecursiveAclSnapshot -Path $snapshot.Root `
