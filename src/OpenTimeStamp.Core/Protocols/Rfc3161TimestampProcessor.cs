@@ -105,7 +105,7 @@ public static class Rfc3161TimestampProcessor
         {
             return CreateRejection(ex.FailureInfo, ex.Message, request);
         }
-        catch (ClockRollbackException ex)
+        catch (TimeNotAvailableException ex)
         {
             return CreateRejection(Rfc3161FailureInfo.TimeNotAvailable, ex.Message, request);
         }

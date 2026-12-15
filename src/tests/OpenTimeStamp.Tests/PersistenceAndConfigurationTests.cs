@@ -97,7 +97,7 @@ public sealed class PersistenceAndConfigurationTests
 
             var nextOrderedTime = store.ValidateAndGetNextGenerationTime(
                 () => ordered.GenerationTimeUtc,
-                TimeSpan.Zero,
+                TimeSpan.FromTicks(1),
                 true);
             AssertEx.Equal(ordered.GenerationTimeUtc.AddTicks(1), nextOrderedTime,
                 "Strict ordering must preview the same one-tick advance used by allocation.");
@@ -105,10 +105,38 @@ public sealed class PersistenceAndConfigurationTests
                 ordered.GenerationTimeUtc,
                 store.ValidateAndGetNextGenerationTime(() => ordered.GenerationTimeUtc, TimeSpan.Zero, false));
 
-            var afterFailure = new IssuanceStateStore(path).Allocate(ordered.GenerationTimeUtc, TimeSpan.Zero, true);
+            var afterFailure = new IssuanceStateStore(path).Allocate(
+                ordered.GenerationTimeUtc, TimeSpan.FromTicks(1), true);
             AssertEx.Equal(nextOrderedTime, afterFailure.GenerationTimeUtc,
                 "A rejected rollback and a preview must not move the issuance clock.");
         }
+    }
+
+    [TestMethod(DisplayName = "Ordered issuance waits for room within the clock tolerance")]
+    [DataRow(0)]
+    [DataRow(2)]
+    public void OrderedIssuanceAtClockLimit(int seconds)
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("issuance.bin");
+        var store = TestFixtures.CreateInitializedStateStore(path);
+        var now = DateTime.UtcNow;
+        var tolerance = TimeSpan.FromSeconds(seconds);
+        store.Allocate(now, tolerance, true);
+        var limit = now - tolerance;
+
+        // A frozen clock cannot advance the mark, even across a restart.
+        AssertEx.Throws<TimeNotAvailableException>(() =>
+            store.ValidateAndGetNextGenerationTime(() => limit, tolerance, true));
+        AssertEx.Throws<TimeNotAvailableException>(() => store.Allocate(limit, tolerance, true));
+        store = new IssuanceStateStore(path);
+        AssertEx.Equal(now, store.Allocate(limit, tolerance, false).GenerationTimeUtc);
+
+        // A second clock sample can provide the tick that strict ordering needs.
+        var samples = 0;
+        var next = store.Allocate(() => samples++ == 0 ? limit : limit.AddTicks(1),
+            tolerance, true, CancellationToken.None);
+        AssertEx.Equal(now.AddTicks(1), next.GenerationTimeUtc);
     }
 
     [TestMethod(DisplayName = "Issuance allocation is concurrency-safe")]
@@ -266,7 +294,8 @@ public sealed class PersistenceAndConfigurationTests
             // If another write stops partway through staging, the issued time must still be authoritative.
             File.WriteAllBytes(path + ".new", [0x4f]);
             AssertEx.Throws<ClockRollbackException>(() => store.Allocate(earlier, TimeSpan.Zero, false));
-            AssertEx.Equal(later.AddTicks(1), store.Allocate(later, TimeSpan.Zero, true).GenerationTimeUtc);
+            var ordered = store.Allocate(later, TimeSpan.FromTicks(1), true);
+            AssertEx.Equal(later.AddTicks(1), ordered.GenerationTimeUtc);
 
             // An interrupted initial publish may leave only the flushed sibling for setup to recover.
             File.Move(path, path + ".new");
@@ -376,7 +405,8 @@ public sealed class PersistenceAndConfigurationTests
             AssertEx.Equal("OTS3", Encoding.ASCII.GetString(File.ReadAllBytes(path), 0, 4));
             AssertEx.False(File.Exists(path + ".meta.new"));
             AssertEx.Throws<ClockRollbackException>(() => store.Validate(issuedAt.AddSeconds(-1), TimeSpan.Zero));
-            AssertEx.Equal(issuedAt.AddTicks(1), store.Allocate(issuedAt, TimeSpan.Zero, true).GenerationTimeUtc);
+            var ordered = store.Allocate(issuedAt, TimeSpan.FromTicks(1), true);
+            AssertEx.Equal(issuedAt.AddTicks(1), ordered.GenerationTimeUtc);
         }
     }
 
@@ -400,7 +430,8 @@ public sealed class PersistenceAndConfigurationTests
             }
 
             AssertEx.Throws<ClockRollbackException>(() => store.Validate(issuedAt.AddSeconds(-1), TimeSpan.Zero));
-            AssertEx.Equal(issuedAt.AddTicks(1), store.Allocate(issuedAt, TimeSpan.Zero, true).GenerationTimeUtc);
+            var ordered = store.Allocate(issuedAt, TimeSpan.FromTicks(1), true);
+            AssertEx.Equal(issuedAt.AddTicks(1), ordered.GenerationTimeUtc);
 
             // An interrupted commit left the newer generation only in the active copy.
             var aheadPath = directory.File("ahead.bin");

@@ -120,9 +120,7 @@ public sealed class IssuanceStateStore
             var lastIssuedUtc = ReadHighWaterMark(out var stagedIsNewer);
 
             // Sample after locking so waiting requests cannot report a false clock rollback.
-            var utcNow = utcNowProvider().ToUniversalTime();
-            EnsureClockNotRolledBack(lastIssuedUtc, utcNow, rollbackTolerance);
-            var generationTime = CalculateGenerationTime(lastIssuedUtc, utcNow, ordering);
+            var generationTime = CalculateGenerationTime(lastIssuedUtc, utcNowProvider, rollbackTolerance, ordering);
 
             // This is the final cancellation boundary. Once the mark moves, the time is issued.
             cancellationToken.ThrowIfCancellationRequested();
@@ -158,9 +156,8 @@ public sealed class IssuanceStateStore
             var lastIssuedUtc = ReadHighWaterMark(out _);
 
             // Compare against the clock after locking, just as issuance does.
-            var utcNow = utcNowProvider().ToUniversalTime();
-            EnsureClockNotRolledBack(lastIssuedUtc, utcNow, rollbackTolerance);
-            var nextGenerationTimeUtc = CalculateGenerationTime(lastIssuedUtc, utcNow, ordering);
+            var nextGenerationTimeUtc = CalculateGenerationTime(
+                lastIssuedUtc, utcNowProvider, rollbackTolerance, ordering);
 
             // File.Replace requires delete access as well as read/write access. Request
             // the same rights here so health validation catches a restrictive file ACL
@@ -313,34 +310,39 @@ public sealed class IssuanceStateStore
         yield return backupPath;
     }
 
-    private static void EnsureClockNotRolledBack(
+    private static DateTime CalculateGenerationTime(
         DateTime lastIssuedUtc,
-        DateTime utcNow,
-        TimeSpan rollbackTolerance)
+        Func<DateTime> utcNowProvider,
+        TimeSpan rollbackTolerance,
+        bool ordering)
     {
-        if (lastIssuedUtc == DateTime.MinValue) return;
-        var minimumTicks = rollbackTolerance.Ticks >= lastIssuedUtc.Ticks
-            ? DateTime.MinValue.Ticks
-            : lastIssuedUtc.Ticks - rollbackTolerance.Ticks;
-        if (utcNow.Ticks >= minimumTicks) return;
-
-        throw new ClockRollbackException(string.Format(
-            CultureInfo.InvariantCulture,
-            "The system clock moved backward beyond the configured tolerance. Last issuance: {0:o}; current time: {1:o}.",
-            lastIssuedUtc,
-            utcNow));
-    }
-
-    private static DateTime CalculateGenerationTime(DateTime lastIssuedUtc, DateTime utcNow, bool ordering)
-    {
-        var generationTimeUtc = utcNow < lastIssuedUtc ? lastIssuedUtc : utcNow;
-        if (!ordering || generationTimeUtc > lastIssuedUtc) return generationTimeUtc;
-        if (lastIssuedUtc == DateTime.MaxValue)
+        for (var attempt = 0; ; attempt++)
         {
-            throw new IssuanceStateException("The timestamp ordering time range has been exhausted.");
-        }
+            var utcNow = utcNowProvider().ToUniversalTime();
+            if (utcNow > lastIssuedUtc) return utcNow;
 
-        return lastIssuedUtc.AddTicks(1);
+            // Count an ordering tick against the same limit as a backward clock adjustment.
+            var drift = lastIssuedUtc - utcNow;
+            if (drift > rollbackTolerance)
+            {
+                throw new ClockRollbackException(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "The system clock moved backward beyond the configured tolerance. " +
+                    "Last issuance: {0:o}; current time: {1:o}.",
+                    lastIssuedUtc,
+                    utcNow));
+            }
+
+            if (!ordering) return lastIssuedUtc;
+            if (lastIssuedUtc == DateTime.MaxValue)
+                throw new TimeNotAvailableException("The timestamp ordering time range has been exhausted.");
+            if (drift < rollbackTolerance) return lastIssuedUtc.AddTicks(1);
+
+            // Give a coarse clock one chance to advance without holding the issuance lock indefinitely.
+            if (attempt != 0)
+                throw new TimeNotAvailableException("The clock has not advanced enough for an ordered timestamp.");
+            Thread.Sleep(1);
+        }
     }
 
     private static void ValidateRollbackTolerance(TimeSpan rollbackTolerance)
@@ -377,4 +379,6 @@ public sealed class IssuanceStateStore
 public class IssuanceStateException(string message, Exception? innerException = null)
     : Exception(message, innerException);
 
-public sealed class ClockRollbackException(string message) : IssuanceStateException(message);
+public class TimeNotAvailableException(string message) : IssuanceStateException(message);
+
+public sealed class ClockRollbackException(string message) : TimeNotAvailableException(message);
