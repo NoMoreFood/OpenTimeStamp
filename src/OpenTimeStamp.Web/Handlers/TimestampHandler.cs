@@ -220,6 +220,15 @@ internal sealed class TimestampHandler(TimestampProtocol protocol) : HttpTaskAsy
                 configuration.MaxRequestBytes,
                 admissions,
                 requestCancellation.Token);
+
+            // A settings change during upload must take effect before signing or logging the imprint.
+            if (snapshot.ConfigurationVersion != ServiceRuntime.ConfigurationVersion)
+            {
+                context.Response.Headers["Retry-After"] = "1";
+                HttpSupport.WritePlainError(context, 503, "Timestamp settings changed. Retry the request.");
+                return;
+            }
+
             if (protocol == TimestampProtocol.Automatic)
             {
                 // RFC 3161 starts with a DER SEQUENCE; legacy requests are ASCII base64 with optional MIME whitespace.

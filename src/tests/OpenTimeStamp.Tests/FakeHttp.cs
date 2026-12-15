@@ -108,7 +108,13 @@ internal sealed class FakeHttpRequest : HttpRequestBase
 
     public override CancellationToken TimedOutToken => CancellationToken.None;
 
-    public override Stream GetBufferlessInputStream(bool disableMaxRequestLength) => new MemoryStream(body, false);
+    public Action DuringUpload { get; set; }
+
+    public override Stream GetBufferlessInputStream(bool disableMaxRequestLength)
+    {
+        DuringUpload?.Invoke();
+        return new MemoryStream(body, false);
+    }
 
     public override void Abort() => Aborted = true;
 

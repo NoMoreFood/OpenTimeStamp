@@ -131,6 +131,36 @@ public sealed class HandlerTests
         AssertEx.Contains("\"userSid\":\"" + WindowsIdentity.GetCurrent().User.Value + "\"", granted);
     }
 
+    [TestMethod(DisplayName = "A policy change during upload prevents signing and logging with stale settings")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SettingsChangeDuringUpload(bool automatic)
+    {
+        using var host = new HandlerTestHost(
+            certificate: _ => throw new AssertFailedException("Unexpected key access."));
+        host.Configure(configuration =>
+        {
+            EnableRfc3161(configuration);
+            configuration.LogMessageImprints = true;
+        });
+
+        // Publish the change after admission but before the body is read.
+        var body = TestFixtures.BuildRfc3161Request(TestFixtures.Sha256Oid, new byte[32]);
+        var request = Rfc3161Post(body, automatic);
+        request.DuringUpload = () => host.Configure(configuration =>
+        {
+            configuration.Rfc3161Enabled = false;
+            configuration.LogMessageImprints = false;
+        });
+
+        var protocol = automatic ? TimestampProtocol.Automatic : TimestampProtocol.Rfc3161;
+        var response = Timestamp(request, protocol);
+        AssertEx.Equal(503, response.StatusCode);
+        AssertEx.Equal("1", response.Headers["Retry-After"]);
+        AssertEx.Equal(404, Timestamp(Rfc3161Post(body, automatic), protocol).StatusCode);
+        AssertEx.Equal(0, host.AuditLines().Length);
+    }
+
     [TestMethod(DisplayName = "RFC 3161 endpoint issues an audited token")]
     [DataRow(false, "application/timestamp-query")]
     [DataRow(true, "application/timestamp-query")]
