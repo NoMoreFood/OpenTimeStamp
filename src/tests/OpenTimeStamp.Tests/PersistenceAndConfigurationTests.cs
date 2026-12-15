@@ -654,6 +654,25 @@ public sealed class PersistenceAndConfigurationTests
             item.IndexOf("Windows group or SID", StringComparison.OrdinalIgnoreCase) >= 0));
     }
 
+    [TestMethod(DisplayName = "Settings reject policy identifiers outside the request decoder's limits")]
+    public void PolicyLimitsApplyBeforeSaving()
+    {
+        using var directory = new TemporaryDirectory();
+        var store = new ConfigurationStore(directory.File("tsa.config"));
+        var configuration = TestFixtures.CreateConfiguration();
+        store.Save(configuration);
+
+        // Both values are valid dotted decimal but exceed the component or encoded byte limit.
+        foreach (var suffix in new[] { string.Concat(Enumerable.Repeat(".1", 128)),
+            string.Concat(Enumerable.Repeat(".16384", 86)) })
+        {
+            configuration.DefaultPolicyOid = "1.2" + suffix;
+            configuration.AcceptedPolicyOids = [configuration.DefaultPolicyOid];
+            AssertEx.Throws<ConfigurationErrorsException>(() => store.Save(configuration));
+            AssertEx.Equal(TestFixtures.DefaultPolicyOid, store.Load().DefaultPolicyOid);
+        }
+    }
+
     [TestMethod(DisplayName = "Configuration clone copies values and isolates lists")]
     public void ConfigurationCloneIsIndependent()
     {

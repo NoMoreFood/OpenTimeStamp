@@ -291,11 +291,13 @@ public sealed class ServiceConfiguration
     {
         try
         {
+            // Accept only identifiers that an explicit timestamp request can use.
+            var oid = (value ?? string.Empty).Trim();
             Asn1.DerWriter writer = new();
-            writer.WriteObjectIdentifier((value ?? string.Empty).Trim());
-            return true;
+            writer.WriteObjectIdentifier(oid);
+            return new Asn1.DerReader(writer.Encode()).ReadObjectIdentifier() == oid;
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or Asn1.DerEncodingException)
         {
             return false;
         }
