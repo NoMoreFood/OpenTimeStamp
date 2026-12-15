@@ -482,6 +482,34 @@ try {
         Assert-True ([IO.File]::ReadAllText($path) -ceq '{"v":"abc"}') 'Setup skipped the requested revision.'
     }
 
+    Invoke-Test 'Relative client settings paths use the PowerShell location for existing and new files' {
+        $selected = (New-Item -ItemType Directory -Path (Join-Path $testRoot 'selected')).FullName
+        $other = (New-Item -ItemType Directory -Path (Join-Path $testRoot 'other')).FullName
+        $original = '<DevStudio><Build><DigitalSignature Timestamp="old"/></Build></DevStudio>'
+        foreach ($directory in $selected, $other) {
+            [IO.File]::WriteAllText((Join-Path $directory 'Settings.xml'), $original)
+        }
+
+        $previous = [Environment]::CurrentDirectory
+        Push-Location -LiteralPath $selected
+        try {
+            [Environment]::CurrentDirectory = $other
+            & (Join-Path $deployPath 'Configure-InstallShieldTimestamping.ps1') -SettingsPath .\Settings.xml `
+                -ServerUrl 'https://tsa.example.test/OpenTimeStamp' | Out-Null
+            & $libreOfficeScript -TimestampUrl $rfcUrl -SettingsPath .\profile.xcu | Out-Null
+            & $pdfScript -TimestampUrl $rfcUrl -PresetPath .\profile.presets | Out-Null
+        }
+        finally {
+            [Environment]::CurrentDirectory = $previous
+            Pop-Location
+        }
+
+        Assert-True ([IO.File]::ReadAllText("$selected\Settings.xml").Contains($legacyUrl)) 'Wrong settings file.'
+        Assert-True ([IO.File]::ReadAllText("$other\Settings.xml") -ceq $original) 'Another profile changed.'
+        Assert-True ([IO.File]::Exists("$selected\profile.xcu") -and [IO.File]::Exists("$selected\profile.presets") `
+            -and @(Get-ChildItem -LiteralPath $other).Count -eq 1) 'Files were written outside the selected profile.'
+    }
+
     Invoke-Test 'InstallShield changes only recognized timestamp fields and backs up its settings' {
         $path = Join-Path $testRoot 'Settings.xml'
         $xml = '<DevStudio><Build><DigitalSignature Timestamp="https://other.example.test/legacy" />' +

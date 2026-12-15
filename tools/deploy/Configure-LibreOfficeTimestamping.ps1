@@ -30,20 +30,14 @@ if (-not $SettingsPath) {
     $SettingsPath = Join-Path (Get-ClientRoamingAppData -UserContext $userContext) `
         'LibreOffice\4\user\registrymodifications.xcu'
 }
-$SettingsPath = [IO.Path]::GetFullPath($SettingsPath)
+$SettingsPath = Resolve-ClientSettingsPath -Path $SettingsPath
 $original = if ([IO.File]::Exists($SettingsPath)) { [IO.File]::ReadAllBytes($SettingsPath) } else { $null }
-$document = New-Object Xml.XmlDocument
-$document.PreserveWhitespace = $true
-$document.XmlResolver = $null
 if ($null -ne $original) {
-    $readerSettings = New-Object Xml.XmlReaderSettings
-    $readerSettings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
-    $stream = [IO.MemoryStream]::new($original, $false)
-    $reader = [Xml.XmlReader]::Create($stream, $readerSettings)
-    try { $document.Load($reader) }
-    finally { $reader.Dispose(); $stream.Dispose() }
+    $document = Read-ClientSettingsXml -Bytes $original
 }
 else {
+    $document = New-Object Xml.XmlDocument
+    $document.XmlResolver = $null
     $document.LoadXml('<oor:items xmlns:oor="http://openoffice.org/2001/registry"></oor:items>')
 }
 $namespace = 'http://openoffice.org/2001/registry'

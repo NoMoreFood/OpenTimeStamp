@@ -234,6 +234,31 @@ function Set-ClientRegistryValues {
     }
 }
 
+function Resolve-ClientSettingsPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $provider = $drive = $null
+    $fullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+        $Path, [ref]$provider, [ref]$drive)
+    if ($provider.Name -ne 'FileSystem') { throw 'Select a file system path for client settings.' }
+    return $fullPath
+}
+
+function Read-ClientSettingsXml {
+    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
+
+    $document = New-Object Xml.XmlDocument
+    $document.PreserveWhitespace = $true
+    $document.XmlResolver = $null
+    $settings = New-Object Xml.XmlReaderSettings
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+    $stream = [IO.MemoryStream]::new($Bytes, $false)
+    $reader = [Xml.XmlReader]::Create($stream, $settings)
+    try { $document.Load($reader) }
+    finally { $reader.Dispose(); $stream.Dispose() }
+    return $document
+}
+
 function Set-ClientSettingsFile {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -241,7 +266,6 @@ function Set-ClientSettingsFile {
         [Parameter(Mandatory = $true)][AllowNull()][byte[]]$OriginalBytes
     )
 
-    $Path = [IO.Path]::GetFullPath($Path)
     $exists = [IO.File]::Exists($Path)
     if ($exists) { $current = [IO.File]::ReadAllBytes($Path) }
     if ($exists -ne ($null -ne $OriginalBytes) -or

@@ -48,7 +48,7 @@ if (-not $PresetPath) {
     }
     $PresetPath = Join-Path $existing[0] 'Presets\TimeStampServer.presets'
 }
-$PresetPath = [IO.Path]::GetFullPath($PresetPath)
+$PresetPath = Resolve-ClientSettingsPath -Path $PresetPath
 $original = if ([IO.File]::Exists($PresetPath)) { [IO.File]::ReadAllBytes($PresetPath) } else { $null }
 $settings = if ($null -ne $original) {
     Get-Content -LiteralPath $PresetPath -Raw -Encoding UTF8 | ConvertFrom-Json

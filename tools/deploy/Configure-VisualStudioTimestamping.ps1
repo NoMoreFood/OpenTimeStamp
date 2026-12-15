@@ -32,15 +32,7 @@ if ([IO.Path]::GetExtension($ProjectPath) -notin '.csproj','.vbproj','.pubxml','
     throw 'Select an existing C# or Visual Basic project, publish profile, or MSBuild properties file.'
 }
 $original = [IO.File]::ReadAllBytes($ProjectPath)
-$document = New-Object Xml.XmlDocument
-$document.PreserveWhitespace = $true
-$document.XmlResolver = $null
-$settings = New-Object Xml.XmlReaderSettings
-$settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
-$stream = [IO.MemoryStream]::new($original, $false)
-$reader = [Xml.XmlReader]::Create($stream, $settings)
-try { $document.Load($reader) }
-finally { $reader.Dispose(); $stream.Dispose() }
+$document = Read-ClientSettingsXml -Bytes $original
 if ($document.DocumentElement.LocalName -ne 'Project' -or
     $document.DocumentElement.NamespaceURI -notin '', 'http://schemas.microsoft.com/developer/msbuild/2003')
 {

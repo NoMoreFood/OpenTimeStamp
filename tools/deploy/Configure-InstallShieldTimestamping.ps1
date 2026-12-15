@@ -29,20 +29,12 @@ if (-not (Get-Command Get-ClientTimestampUrl -CommandType Function -ErrorAction 
 }
 $endpoints = Get-ClientServerEndpoints -ServerUrl $ServerUrl -Rfc3161Path $Rfc3161Path `
     -AuthenticodePath $AuthenticodePath -AllowInsecureHttp:$AllowInsecureHttp
-$SettingsPath = [IO.Path]::GetFullPath($SettingsPath)
+$SettingsPath = Resolve-ClientSettingsPath -Path $SettingsPath
 if (-not [IO.File]::Exists($SettingsPath)) {
     throw 'SettingsPath must identify an existing InstallShield Settings.xml.'
 }
 $original = [IO.File]::ReadAllBytes($SettingsPath)
-$document = New-Object Xml.XmlDocument
-$document.PreserveWhitespace = $true
-$document.XmlResolver = $null
-$readerSettings = New-Object Xml.XmlReaderSettings
-$readerSettings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
-$stream = [IO.MemoryStream]::new($original, $false)
-$reader = [Xml.XmlReader]::Create($stream, $readerSettings)
-try { $document.Load($reader) }
-finally { $reader.Dispose(); $stream.Dispose() }
+$document = Read-ClientSettingsXml -Bytes $original
 $nodes = @($document.SelectNodes('/DevStudio/Build/DigitalSignature[@Timestamp or @TimestampRFC3161]'))
 if (-not $nodes.Count) {
     throw 'Settings.xml has no recognized DevStudio/Build/DigitalSignature timestamp selector. Check the installed schema.'
