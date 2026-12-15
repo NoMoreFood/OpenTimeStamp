@@ -576,6 +576,33 @@ public sealed class HandlerTests
         AssertEx.Equal(generation, ServiceRuntime.Configuration.GetGeneration());
     }
 
+    [TestMethod(DisplayName = "The admin policy limit includes the default and permits subsequent edits")]
+    public void AdminCountsDefaultPolicyOnce()
+    {
+        using var host = new HandlerTestHost();
+        host.Configure(configuration => configuration.AdminAllowedWindowsGroups = [AuthenticatedUsersSid]);
+        var policies = string.Join("\n", Enumerable.Range(1, 64).Select(i => "1.2.3." + i));
+
+        // A new default would take the list over the limit.
+        var rejected = Admin(AdminPost(Admin(AdminGet()), form =>
+        {
+            form["acceptedPolicies"] = policies;
+            form["defaultPolicy"] = "1.2.3.65";
+        }));
+        AssertEx.Equal(400, rejected.StatusCode);
+        AssertEx.Contains("more entries", rejected.Text);
+
+        // An existing default must still fit when the entire list comes back from the form.
+        var saved = Admin(AdminPost(Admin(AdminGet()), form =>
+        {
+            form["acceptedPolicies"] = policies;
+            form["defaultPolicy"] = "1.2.3.64";
+        }));
+        AssertEx.Equal(303, saved.StatusCode);
+        AssertEx.Equal(64, ServiceRuntime.LoadConfiguration().AcceptedPolicyOids.Count);
+        AssertEx.Equal(303, Admin(AdminPost(Admin(AdminGet()), form => form["logRetentionDays"] = "90")).StatusCode);
+    }
+
     [TestMethod(DisplayName = "Admin console rejects a stale settings version and self-lockout")]
     public void AdminRejectsStaleAndLockout()
     {

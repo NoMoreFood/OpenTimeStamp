@@ -488,9 +488,7 @@ internal sealed class AdminHandler : IHttpHandler
             IsChecked(form, "authenticode"));
         var defaultPolicy = Bounded(form["defaultPolicy"], 256);
         updated.DefaultPolicyOid = defaultPolicy;
-        updated.AcceptedPolicyOids = SplitList(form["acceptedPolicies"], 64, 256);
-        if (defaultPolicy is not null && !updated.AcceptedPolicyOids.Contains(defaultPolicy, StringComparer.Ordinal))
-            updated.AcceptedPolicyOids.Add(defaultPolicy);
+        updated.AcceptedPolicyOids = SplitList(form["acceptedPolicies"] + "\n" + defaultPolicy, 64, 256);
 
         updated.AllowedHashAlgorithms = ResolveAllowedHashAlgorithms(
             fipsEnabled,
