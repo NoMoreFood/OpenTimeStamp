@@ -4,10 +4,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$CertificateThumbprint,
+    [Parameter(Mandatory)][Security.Cryptography.X509Certificates.X509Certificate2]$SigningCertificate,
     [Parameter(Mandatory)][uri]$Rfc3161Url,
-    [string]$PfxPath,
-    [string]$PfxPassword,
     [string]$ExpectedTsaThumbprint
 )
 
@@ -20,14 +18,23 @@ $acrobatPath = Get-ApplicationPath -ExecutableName 'Acrobat.exe'
 if (-not $acrobatPath) {
     return New-ProductTestResult -Name $testName -Status Skipped -Detail 'Adobe Acrobat is not installed.'
 }
-if (-not $PfxPath -or -not (Test-Path -LiteralPath $PfxPath -PathType Leaf)) {
-    return New-ProductTestResult -Name $testName -Status Skipped `
-        -Detail 'The signing key is not exportable as the PFX that Acrobat PPKLite requires.'
-}
 if (Get-Process -Name 'Acrobat', 'AcroRd32' -ErrorAction SilentlyContinue) {
     return New-ProductTestResult -Name $testName -Status Skipped `
         -Detail 'Acrobat or Reader is already running. Close it so the temporary test JavaScript can load, then rerun.'
 }
+
+# Export only for an available Acrobat session. No other product needs a private-key file.
+$pfxPath = Join-Path ([IO.Path]::GetTempPath()) `
+    ("OpenTimeStamp-ProductSigning-$([Guid]::NewGuid().ToString('N')).pfx")
+$pfxPassword = 'OpenTimeStamp-' + [Guid]::NewGuid().ToString('N')
+try {
+    $pfxBytes = $SigningCertificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $pfxPassword)
+}
+catch [Security.Cryptography.CryptographicException] {
+    return New-ProductTestResult -Name $testName -Status Skipped `
+        -Detail 'The signing key is not exportable as the PFX that Acrobat PPKLite requires.'
+}
+
 $outputPath = [IO.Path]::GetFullPath($OutputDirectory)
 $inputPath = Join-Path $outputPath 'PDF-Unsigned.pdf'
 $artifactPath = Join-Path $outputPath 'PDF-PAdES-T-Signed.pdf'
@@ -47,8 +54,8 @@ Assert-Condition (-not (Test-Path -LiteralPath $javascriptPath)) `
 
 $inputJson = ConvertTo-AcrobatPath -Path $inputPath | ConvertTo-Json -Compress
 $outputJson = ConvertTo-AcrobatPath -Path $artifactPath | ConvertTo-Json -Compress
-$pfxJson = ConvertTo-AcrobatPath -Path $PfxPath | ConvertTo-Json -Compress
-$passwordJson = $PfxPassword | ConvertTo-Json -Compress
+$pfxJson = ConvertTo-AcrobatPath -Path $pfxPath | ConvertTo-Json -Compress
+$passwordJson = $pfxPassword | ConvertTo-Json -Compress
 $timestampJson = $Rfc3161Url.AbsoluteUri | ConvertTo-Json -Compress
 $fieldJson = $fieldName | ConvertTo-Json -Compress
 $javascript = @"
@@ -117,6 +124,7 @@ $result = $null
 $testFailure = $null
 $cleanupFailures = [System.Collections.Generic.List[Exception]]::new()
 try {
+    [IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
     [IO.File]::WriteAllText($javascriptPath, $javascript, [Text.UTF8Encoding]::new($false))
     $acrobat = New-Object -ComObject AcroExch.App
     $avDocument = New-Object -ComObject AcroExch.AVDoc
@@ -149,7 +157,7 @@ try {
         "Acrobat returned PDF signature validation status '$validationStatus' instead of 3 or 4."
 
     Assert-PdfHasRfc3161Timestamp -Bytes ([IO.File]::ReadAllBytes($artifactPath)) `
-        -ExpectedTsaThumbprint $ExpectedTsaThumbprint -ExpectedSignerThumbprint $CertificateThumbprint
+        -ExpectedTsaThumbprint $ExpectedTsaThumbprint -ExpectedSignerThumbprint $SigningCertificate.Thumbprint
 
     $result = New-ProductTestResult -Name $testName -Status Passed -Artifact $artifactPath `
         -Detail ('Acrobat validated the PDF signature, and its CMS signature-time-stamp token validated ' +
@@ -204,8 +212,10 @@ finally {
             'Pending Acrobat COM finalizers could not be drained.', $_.Exception))
     }
 
-    try { Remove-ProductSigningFileVerified -Path $javascriptPath }
-    catch { $cleanupFailures.Add($_.Exception) }
+    foreach ($path in $javascriptPath, $pfxPath) {
+        try { Remove-ProductSigningFileVerified -Path $path }
+        catch { $cleanupFailures.Add($_.Exception) }
+    }
 }
 
 if ($testFailure) {

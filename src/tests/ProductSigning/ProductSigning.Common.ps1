@@ -41,7 +41,7 @@ function Remove-ProductSigningFileVerified {
     $lastError = $null
     for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
         try {
-            if (Test-Path -LiteralPath $Path) {
+            if (Test-Path -LiteralPath $Path -PathType Leaf) {
                 Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
             }
         }

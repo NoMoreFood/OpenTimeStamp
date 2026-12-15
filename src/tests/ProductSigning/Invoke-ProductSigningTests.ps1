@@ -109,10 +109,8 @@ try {
             Path = 'Test-PdfSigning.ps1'
             Parameters = @{
                 OutputDirectory = $runOutputDirectory
-                CertificateThumbprint = $certificateContext.Thumbprint
+                SigningCertificate = $certificateContext.Certificate
                 Rfc3161Url = $Rfc3161Url
-                PfxPath = $certificateContext.PfxPath
-                PfxPassword = $certificateContext.PfxPassword
                 ExpectedTsaThumbprint = $certificateContext.ExpectedTsaThumbprint
             }
         },

@@ -19,9 +19,7 @@ $outputPath = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 $ownedSigningCertificate = [string]::IsNullOrWhiteSpace($CertificateThumbprint)
 $addedStores = [System.Collections.Generic.List[string]]::new()
-$temporaryFiles = [System.Collections.Generic.List[string]]::new()
 $keyName = $null
-$pfxPath = $null
 $certificate = $null
 $completed = $false
 $context = $null
@@ -105,27 +103,6 @@ try {
         $publicCertificatePath,
         $certificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 
-    $pfxPassword = 'OpenTimeStamp-' + [Guid]::NewGuid().ToString('N')
-    $pfxPath = Join-Path ([IO.Path]::GetTempPath()) `
-        ("OpenTimeStamp-ProductSigning-$([Guid]::NewGuid().ToString('N')).pfx")
-    try {
-        $pfxBytes = $certificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $pfxPassword)
-        [IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
-        $temporaryFiles.Add($pfxPath)
-    }
-    catch {
-        $pfxExportFailure = $_
-        try { Remove-ProductSigningFileVerified -Path $pfxPath }
-        catch {
-            throw [AggregateException]::new(
-                'The Acrobat PFX export failed and its partial credential file could not be removed.',
-                [Exception[]]@($pfxExportFailure.Exception, $_.Exception))
-        }
-        $pfxPath = $null
-        $pfxPassword = $null
-        Write-Warning "The signing key could not be exported for Acrobat: $($pfxExportFailure.Exception.Message)"
-    }
-
     $expectedTsaThumbprint = $null
     if (-not [string]::IsNullOrWhiteSpace($TsaCertificatePath)) {
         $resolvedTsaPath = [IO.Path]::GetFullPath($TsaCertificatePath)
@@ -145,9 +122,6 @@ try {
         KeyName = $keyName
         ExpectedTsaThumbprint = $expectedTsaThumbprint
         PublicCertificatePath = $publicCertificatePath
-        PfxPath = $pfxPath
-        PfxPassword = $pfxPassword
-        TemporaryFiles = @($temporaryFiles)
     }
     $completed = $true
 }
@@ -161,7 +135,6 @@ finally {
             Thumbprint = if ($certificate) { $certificate.Thumbprint } else { $null }
             AddedStores = @($addedStores)
             KeyName = $keyName
-            TemporaryFiles = if ($pfxPath) { @($pfxPath) } else { @() }
         }
         try {
             & (Join-Path $PSScriptRoot 'Remove-TestSigningCertificate.ps1') -Context $cleanupContext

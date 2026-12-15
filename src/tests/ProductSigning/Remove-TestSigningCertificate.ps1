@@ -13,33 +13,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $cleanupFailures = [System.Collections.Generic.List[string]]::new()
 
-function Remove-TemporaryFileVerified {
-    param([Parameter(Mandatory)][string]$Path)
-
-    for ($attempt = 0; $attempt -lt 20; $attempt++) {
-        try {
-            if (Test-Path -LiteralPath $Path -PathType Leaf) {
-                Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
-            }
-        }
-        catch {
-            if ($attempt -eq 19) {
-                $cleanupFailures.Add("Temporary file '$Path' could not be removed: $($_.Exception.Message)")
-                return
-            }
-        }
-
-        if (-not (Test-Path -LiteralPath $Path)) { return }
-        Start-Sleep -Milliseconds 250
-    }
-
-    $cleanupFailures.Add("Temporary file '$Path' still exists after cleanup.")
-}
-
-foreach ($path in @($Context.TemporaryFiles)) {
-    if ($path) { Remove-TemporaryFileVerified -Path $path }
-}
-
 if (-not $KeepSigningCertificate) {
     foreach ($storeName in @($Context.AddedStores)) {
         $certificatePath = "Cert:\CurrentUser\$storeName\$($Context.Thumbprint)"
